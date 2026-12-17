@@ -168,7 +168,9 @@ describe("PublicationModel", () => {
       expect(result.pages).toBe("1-15");
       expect(result.doi).toBe("10.1000/xyz");
       expect(result.doiURL).toBe("https://doi.org/10.1000/xyz");
-      expect(result.bibtexLink).toBe("https://dblp.org/rec/journals/tse/Smith23.bib?param=1");
+      expect(result.bibtexLink).toBe(
+        "https://api.dblp.org/v1/rec/journals/tse/Smith23.bib?param=1"
+      );
       expect(result.access).toBe("open");
     });
 
@@ -596,6 +598,24 @@ describe("PublicationModel", () => {
 
       const fetchUrl = globalThis.fetch.mock.calls[0][0];
       expect(fetchUrl).toMatch(/&app=dblpSearch_[^&]+$/);
+    });
+
+    it("sends the search to dblp's API server", async () => {
+      mockStorageGet.mockImplementation((defaults, callback) => {
+        callback({ options: { maxResults: 10 } });
+      });
+
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({
+          result: { hits: { "@total": "0", "@sent": "0" } },
+        }),
+      });
+
+      await model.searchPublications("test");
+
+      const fetchUrl = globalThis.fetch.mock.calls[0][0];
+      expect(fetchUrl.startsWith("https://api.dblp.org/v1/search/publ/api?q=test&")).toBe(true);
     });
 
     it("does not append &f= when offset is 0", async () => {

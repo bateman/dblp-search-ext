@@ -1,23 +1,41 @@
 /**
  * @file dblp.js
- * @description Helpers for requests to dblp.org (API search and BibTeX
+ * @description Helpers for requests to the dblp API (search and BibTeX
  * downloads): identifying the extension, respecting the rate limit, and
  * interpreting responses so failures reach the user with an actionable message.
+ *
+ * Automated access goes to dblp's dedicated API server, https://api.dblp.org/v1/,
+ * which serves the same paths and responses as the old https://dblp.org/ ones
+ * (see https://blog.dblp.org/2026/12/16/introducing-our-new-dedicated-home-for-automated-api-access-to-dblp/).
  */
 
 /**
- * Application name sent to dblp in the `app` query parameter. dblp requires
- * every API request to carry `app=<app-name>_<version>` to let it through its
- * anti-bot firewall; keep the name stable so dblp can trace problems to us.
+ * Application name sent to dblp in the `app` query parameter. dblp asks every
+ * API request to carry `app=<app-name>_<version>`: identified clients get a
+ * higher rate limit than anonymous ones (at most 1 request per second and 600
+ * per day); keep the name stable so dblp can trace problems to us.
  * @type {string}
  */
 export const DBLP_APP_NAME = "dblpSearch";
 
 /**
+ * Base URL of dblp's API server: `<base>/<path>` replaces `https://dblp.org/<path>`.
+ * @type {string}
+ */
+export const DBLP_API_BASE = "https://api.dblp.org/v1";
+
+/**
+ * Origin of dblp's website, whose URLs (e.g. record links in search results,
+ * or BibTeX links in searches persisted before the API moved) map to the API.
+ * @type {string}
+ */
+const DBLP_WEBSITE_ORIGIN = "https://dblp.org";
+
+/**
  * Allowlist of origins dblpFetch() will contact.
  * @type {Set<string>}
  */
-const DBLP_ALLOWED_ORIGINS = new Set(["https://dblp.org"]);
+const DBLP_ALLOWED_ORIGINS = new Set(["https://api.dblp.org"]);
 
 /**
  * Milliseconds before a dblp request (including reading its body) is aborted.
@@ -26,8 +44,9 @@ const DBLP_ALLOWED_ORIGINS = new Set(["https://dblp.org"]);
 const DBLP_FETCH_TIMEOUT_MS = 10000;
 
 /**
- * Minimum delay between two requests to dblp. Its rate limiter punishes
- * clients sending more than one request per second.
+ * Minimum delay between two requests to dblp. Its rate limiter answers HTTP
+ * 429 to clients above their limit (one request per second when anonymous,
+ * up to two when identified by `app`); one per second stays below both.
  * @type {number}
  */
 const MIN_REQUEST_INTERVAL_MS = 1000;
@@ -81,50 +100,78 @@ export function resetRequestThrottle() {
 }
 
 /**
- * Returns the origin of a URL (e.g. "https://dblp.org").
- * @param {string} url - The URL to inspect
- * @returns {string} The origin, or "" if the URL is malformed
+ * Parses a URL without throwing.
+ * @param {string} url - The URL to parse
+ * @returns {URL|null} The parsed URL, or null if it is malformed
  */
-function getUrlOrigin(url) {
+function parseUrl(url) {
   try {
-    return new URL(url).origin;
+    return new URL(url);
   } catch {
-    return "";
+    return null;
   }
 }
 
 /**
- * Fetches a dblp URL with the required `app` parameter, at most one request
- * per second from the calling context, and a timeout that starts once the
- * request leaves the queue and also covers reading the body. URLs outside
- * https://dblp.org are refused: they may come from dblp API responses or
+ * Returns the origin of a URL (e.g. "https://api.dblp.org").
+ * @param {string} url - The URL to inspect
+ * @returns {string} The origin, or "" if the URL is malformed
+ */
+function getUrlOrigin(url) {
+  const parsed = parseUrl(url);
+  return parsed ? parsed.origin : "";
+}
+
+/**
+ * Maps a dblp website URL to the same resource on the API server
+ * (`https://dblp.org/<path>` to `https://api.dblp.org/v1/<path>`); other URLs
+ * are returned unchanged.
+ * @param {string} url - A dblp URL, e.g. https://dblp.org/rec/journals/x/Y21.bib
+ * @returns {string} The API URL, e.g. https://api.dblp.org/v1/rec/journals/x/Y21.bib
+ */
+export function toApiUrl(url) {
+  const parsed = parseUrl(url);
+  if (parsed && parsed.origin === DBLP_WEBSITE_ORIGIN) {
+    return `${DBLP_API_BASE}${parsed.pathname}${parsed.search}`;
+  }
+  return url;
+}
+
+/**
+ * Fetches a dblp API URL with the `app` parameter, at most one request per
+ * second from the calling context, and a timeout that starts once the request
+ * leaves the queue and also covers reading the body. dblp website URLs are
+ * sent to the API server instead (see toApiUrl()); any other URL outside
+ * https://api.dblp.org is refused: they may come from dblp API responses or
  * persisted storage.
  * @param {string} url - A dblp API or BibTeX URL
  * @param {function(Response): *} readResponse - Checks the response and reads
  *   its body (e.g. `response.json()`); its result is returned
  * @returns {Promise<*>} The value produced by readResponse
- * @throws {Error} If the URL is not on https://dblp.org; "AbortError" on
+ * @throws {Error} If the URL is not on the dblp API; "AbortError" on
  *   timeout; errors from fetch() or readResponse
  */
 export async function dblpFetch(url, readResponse) {
-  if (DBLP_ALLOWED_ORIGINS.has(getUrlOrigin(url))) {
+  const apiUrl = toApiUrl(url);
+  if (DBLP_ALLOWED_ORIGINS.has(getUrlOrigin(apiUrl))) {
     await waitForRequestSlot();
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), DBLP_FETCH_TIMEOUT_MS);
     try {
-      const response = await fetch(withAppParam(url), { signal: controller.signal });
+      const response = await fetch(withAppParam(apiUrl), { signal: controller.signal });
       return await readResponse(response);
     } finally {
       clearTimeout(timeoutId);
     }
   }
-  throw new Error("Refusing to fetch a URL outside https://dblp.org.");
+  throw new Error("Refusing to fetch a URL outside the dblp API (https://api.dblp.org).");
 }
 
 /**
  * Message shown when dblp answers with its anti-bot challenge page instead of data.
- * dblp.org sits behind Anubis, which serves an HTML proof-of-work page (with
- * HTTP 200) to clients it has not verified yet.
+ * dblp's website sits behind Anubis, which serves an HTML proof-of-work page
+ * (with HTTP 200) to clients it has not verified yet; the API server should not,
+ * but the check stays so such a page is never taken for data.
  * @type {string}
  */
 export const DBLP_CHALLENGE_MESSAGE =
@@ -199,7 +246,8 @@ export function assertDblpData(response) {
 
 /**
  * Downloads a BibTeX entry from dblp, refusing error and anti-bot pages.
- * @param {string} url - dblp BibTeX URL (other origins are refused)
+ * @param {string} url - dblp BibTeX URL (website URLs go to the API server;
+ *   other origins are refused)
  * @returns {Promise<string>} The raw BibTeX text
  * @throws {Error} "HttpError" when dblp sends no BibTeX; errors from dblpFetch()
  */

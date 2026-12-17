@@ -44,12 +44,18 @@ describe("manifest.json", () => {
   });
 
   it("declares the data it transmits for Firefox's built-in consent", () => {
-    // Queries (typed or selected on a page) go to dblp.org; keep PRIVACY.md in sync
+    // Queries (typed or selected on a page) go to dblp's API server
+    // (api.dblp.org); keep PRIVACY.md in sync
     const consent = manifest.browser_specific_settings.gecko.data_collection_permissions;
     expect(consent.required).toEqual(["searchTerms", "websiteContent"]);
     // Firefox for Android supports the key from version 142
     const android = manifest.browser_specific_settings.gecko_android;
     expect(Number.parseInt(android.strict_min_version, 10)).toBeGreaterThanOrEqual(142);
+  });
+
+  it("may contact dblp's API server, where every dblp request goes", () => {
+    // dblpFetch() only contacts https://api.dblp.org; Zotero stays optional
+    expect(manifest.host_permissions).toEqual(["https://api.dblp.org/*"]);
   });
 
   it("has the same version as package.json", () => {

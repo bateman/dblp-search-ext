@@ -47,7 +47,7 @@ A single `manifest.json` serves Chrome, Edge, Firefox, and Safari:
 
 - `background` declares both `service_worker` (used by Chrome, Edge, Safari) and `scripts` (used by Firefox). Chrome 121+ and Firefox 121+ accept both keys and use the one they support; keep the two pointing at the same file. The Edge Add-ons validator rejects `background.scripts` in MV3, so `make build/chrome` (the package for Chrome and Edge) replaces the manifest in the zip with one without it.
 - `background.preferred_environment: ["service_worker"]` makes Safari use the service worker: with both keys present Safari would otherwise run `scripts` as a background page. Chrome ignores it; Firefox supports it from 136.
-- `browser_specific_settings.gecko.data_collection_permissions` declares, for Firefox's built-in data consent, what the extension sends outside the browser: `required: ["searchTerms", "websiteContent"]` (typed queries and selected page text sent to dblp.org/doi.org). This covers transmission to any third party, not only to the developer, and must stay in sync with `PRIVACY.md`. The key needs Firefox 140 (Android 142), hence `gecko.strict_min_version: "140.0"` and `gecko_android.strict_min_version: "142.0"`.
+- `browser_specific_settings.gecko.data_collection_permissions` declares, for Firefox's built-in data consent, what the extension sends outside the browser: `required: ["searchTerms", "websiteContent"]` (typed queries and selected page text sent to api.dblp.org/doi.org). This covers transmission to any third party, not only to the developer, and must stay in sync with `PRIVACY.md`. The key needs Firefox 140 (Android 142), hence `gecko.strict_min_version: "140.0"` and `gecko_android.strict_min_version: "142.0"`.
 - `browser_specific_settings.gecko` holds the Firefox add-on ID and `strict_min_version`; Chromium browsers ignore it with a warning in `chrome://extensions`.
 - The Firefox release workflow reads the add-on ID from `browser_specific_settings.gecko.id`, so the ID lives only in the manifest.
 - Safari has no `downloads` API and ignores `<a download>` in extension pages (it opens the file in a new tab), so `popup.js` offers "Download BibTeX" (row button, `D` key, context menu item, keyboard hint) only when `downloadsSupported` is true.
@@ -55,16 +55,16 @@ A single `manifest.json` serves Chrome, Edge, Firefox, and Safari:
 
 ## DBLP API
 
-**Endpoint**: `https://dblp.org/search/publ/api`
+**Endpoint**: `https://api.dblp.org/v1/search/publ/api`. Since December 2026 dblp serves automated access from a dedicated API server: `https://api.dblp.org/v1/<path>` replaces `https://dblp.org/<path>` with the same paths, parameters and responses (`DBLP_API_BASE` in `js/utils/dblp.js`). BibTeX downloads use `https://api.dblp.org/v1/rec/<key>.bib`. The website (`dblp.org`, behind the Anubis firewall) stays for people: record permalinks and the "open in tab" search still point there.
 
 **Parameters**:
 - `q` - Search query
 - `format=json` - Response format
 - `h` - Max results (hits) to return
 - `f` - Offset for pagination
-- `app` - Required by dblp's firewall (Anubis): `app=dblpSearch_<version>`. Without it, requests get an HTML anti-bot page (HTTP 200) instead of data. Also needed on `.bib` downloads.
+- `app` - Identifies the client: `app=dblpSearch_<version>`. dblp asks for it on every request (`.bib` downloads too); identified clients get up to 2 requests/s and no fixed daily cap, anonymous ones 1 request/s and 600/day. Keep the name stable.
 
-All requests to dblp must go through `dblpFetch()` in `js/utils/dblp.js` — never call `fetch()` on dblp directly — and must run in the background service worker (pages ask it via messages), because the 1 s spacing is kept per context: requests sent from the popup itself would use a second, independent queue. It refuses any URL whose origin is not in `DBLP_ALLOWED_ORIGINS` (`https://dblp.org`; the `if (ALLOWLIST.has(...))` form is what Codacy's SSRF rule recognizes as validation), appends `app` (version read from the manifest), spaces requests at least 1 s apart (dblp's rate limiter punishes more than one request per second with HTTP 429), and applies a 10 s timeout that starts after the queue wait and covers reading the body.
+All requests to dblp must go through `dblpFetch()` in `js/utils/dblp.js` — never call `fetch()` on dblp directly — and must run in the background service worker (pages ask it via messages), because the 1 s spacing is kept per context: requests sent from the popup itself would use a second, independent queue. It maps `https://dblp.org/<path>` URLs (record links in search results, BibTeX links in searches persisted before the move) to the API server with `toApiUrl()`, then refuses any URL whose origin is not in `DBLP_ALLOWED_ORIGINS` (`https://api.dblp.org`, the only entry in `host_permissions`; the `if (ALLOWLIST.has(...))` form is what Codacy's SSRF rule recognizes as validation), appends `app` (version read from the manifest), spaces requests at least 1 s apart (dblp answers HTTP 429 above its rate limit and asks clients not to retry at once), and applies a 10 s timeout that starts after the queue wait and covers reading the body.
 
 ## Zotero Integration
 
