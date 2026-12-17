@@ -37,7 +37,7 @@ const { processBibtexData } = await import("../../js/utils/bibtex.js");
 const QUERY = "Sentiment polarity detection for software development";
 
 /** BibTeX download of the EMSE 2018 paper found by QUERY */
-const BIBTEX_URL = "https://dblp.org/rec/journals/ese/CalefatoLMN18.bib?param=1";
+const BIBTEX_URL = "https://api.dblp.org/v1/rec/journals/ese/CalefatoLMN18.bib?param=1";
 
 /** Entry types the model maps dblp's publication types to */
 const KNOWN_TYPES = [

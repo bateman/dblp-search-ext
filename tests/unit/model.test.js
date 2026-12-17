@@ -147,6 +147,7 @@ describe("PublicationModel", () => {
       const pub = {
         type: "Journal Articles",
         title: "Test Paper",
+        key: "journals/tse/Smith23",
         url: "https://dblp.org/rec/journals/tse/Smith23",
         year: "2023",
         pages: "1-15",
@@ -168,7 +169,9 @@ describe("PublicationModel", () => {
       expect(result.pages).toBe("1-15");
       expect(result.doi).toBe("10.1000/xyz");
       expect(result.doiURL).toBe("https://doi.org/10.1000/xyz");
-      expect(result.bibtexLink).toBe("https://dblp.org/rec/journals/tse/Smith23.bib?param=1");
+      expect(result.bibtexLink).toBe(
+        "https://api.dblp.org/v1/rec/journals/tse/Smith23.bib?param=1"
+      );
       expect(result.access).toBe("open");
     });
 
@@ -580,7 +583,7 @@ describe("PublicationModel", () => {
       expect(fetchUrl).toContain("&f=50");
     });
 
-    it("identifies the extension with the app parameter required by dblp", async () => {
+    it("sends the search to the API server with the app parameter", async () => {
       mockStorageGet.mockImplementation((defaults, callback) => {
         callback({ options: { maxResults: 10 } });
       });
@@ -595,6 +598,7 @@ describe("PublicationModel", () => {
       const result = await model.searchPublications("test");
 
       const fetchUrl = globalThis.fetch.mock.calls[0][0];
+      expect(fetchUrl.startsWith("https://api.dblp.org/v1/search/publ/api?")).toBe(true);
       expect(fetchUrl).toMatch(/&app=dblpSearch_[^&]+$/);
     });
 

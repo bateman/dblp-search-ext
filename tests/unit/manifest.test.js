@@ -44,7 +44,8 @@ describe("manifest.json", () => {
   });
 
   it("declares the data it transmits for Firefox's built-in consent", () => {
-    // Queries (typed or selected on a page) go to dblp.org; keep PRIVACY.md in sync
+    // Queries (typed or selected on a page) go to dblp's API server
+    // (api.dblp.org); keep PRIVACY.md in sync
     const consent = manifest.browser_specific_settings.gecko.data_collection_permissions;
     expect(consent.required).toEqual(["searchTerms", "websiteContent"]);
     // Firefox for Android supports the key from version 142
