@@ -3,23 +3,17 @@
  * @description Helpers for requests to the dblp API (search and BibTeX
  * downloads): identifying the extension, respecting the rate limit, and
  * interpreting responses so failures reach the user with an actionable message.
- *
- * Automated access goes to dblp's dedicated API server, https://api.dblp.org/v1/,
- * which serves the same paths and responses as the old https://dblp.org/ ones
- * (see https://blog.dblp.org/2026/12/16/introducing-our-new-dedicated-home-for-automated-api-access-to-dblp/).
  */
 
 /**
- * Application name sent to dblp in the `app` query parameter. dblp asks every
- * API request to carry `app=<app-name>_<version>`: identified clients get a
- * higher rate limit than anonymous ones (at most 1 request per second and 600
- * per day); keep the name stable so dblp can trace problems to us.
+ * Application name sent to dblp in the `app` query parameter
+ * (`app=<app-name>_<version>`); keep it stable so dblp can trace problems to us.
  * @type {string}
  */
 export const DBLP_APP_NAME = "dblpSearch";
 
 /**
- * Base URL of dblp's API server: `<base>/<path>` replaces `https://dblp.org/<path>`.
+ * Base URL of dblp's API server for automated access.
  * @type {string}
  */
 export const DBLP_API_BASE = "https://api.dblp.org/v1";
@@ -28,7 +22,7 @@ export const DBLP_API_BASE = "https://api.dblp.org/v1";
  * Allowlist of origins dblpFetch() will contact.
  * @type {Set<string>}
  */
-const DBLP_ALLOWED_ORIGINS = new Set(["https://api.dblp.org"]);
+const DBLP_ALLOWED_ORIGINS = new Set([new URL(DBLP_API_BASE).origin]);
 
 /**
  * Milliseconds before a dblp request (including reading its body) is aborted.
@@ -37,9 +31,8 @@ const DBLP_ALLOWED_ORIGINS = new Set(["https://api.dblp.org"]);
 const DBLP_FETCH_TIMEOUT_MS = 10000;
 
 /**
- * Minimum delay between two requests to dblp. Its rate limiter answers HTTP
- * 429 to clients above their limit (one request per second when anonymous,
- * up to two when identified by `app`); one per second stays below both.
+ * Minimum delay between two requests to dblp, which answers HTTP 429 above
+ * its rate limit.
  * @type {number}
  */
 const MIN_REQUEST_INTERVAL_MS = 1000;
@@ -136,8 +129,7 @@ export async function dblpFetch(url, readResponse) {
 /**
  * Message shown when dblp answers with its anti-bot challenge page instead of data.
  * dblp's website sits behind Anubis, which serves an HTML proof-of-work page
- * (with HTTP 200) to clients it has not verified yet; the API server should not,
- * but the check stays so such a page is never taken for data.
+ * (with HTTP 200) to clients it has not verified yet.
  * @type {string}
  */
 export const DBLP_CHALLENGE_MESSAGE =

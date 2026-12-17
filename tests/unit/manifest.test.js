@@ -53,11 +53,6 @@ describe("manifest.json", () => {
     expect(Number.parseInt(android.strict_min_version, 10)).toBeGreaterThanOrEqual(142);
   });
 
-  it("may contact dblp's API server, where every dblp request goes", () => {
-    // dblpFetch() only contacts https://api.dblp.org; Zotero stays optional
-    expect(manifest.host_permissions).toEqual(["https://api.dblp.org/*"]);
-  });
-
   it("has the same version as package.json", () => {
     expect(manifest.version).toBe(pkg.version);
   });

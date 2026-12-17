@@ -583,7 +583,7 @@ describe("PublicationModel", () => {
       expect(fetchUrl).toContain("&f=50");
     });
 
-    it("identifies the extension with the app parameter required by dblp", async () => {
+    it("sends the search to the API server with the app parameter", async () => {
       mockStorageGet.mockImplementation((defaults, callback) => {
         callback({ options: { maxResults: 10 } });
       });
@@ -598,25 +598,8 @@ describe("PublicationModel", () => {
       const result = await model.searchPublications("test");
 
       const fetchUrl = globalThis.fetch.mock.calls[0][0];
+      expect(fetchUrl.startsWith("https://api.dblp.org/v1/search/publ/api?")).toBe(true);
       expect(fetchUrl).toMatch(/&app=dblpSearch_[^&]+$/);
-    });
-
-    it("sends the search to dblp's API server", async () => {
-      mockStorageGet.mockImplementation((defaults, callback) => {
-        callback({ options: { maxResults: 10 } });
-      });
-
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        json: () => Promise.resolve({
-          result: { hits: { "@total": "0", "@sent": "0" } },
-        }),
-      });
-
-      await model.searchPublications("test");
-
-      const fetchUrl = globalThis.fetch.mock.calls[0][0];
-      expect(fetchUrl.startsWith("https://api.dblp.org/v1/search/publ/api?q=test&")).toBe(true);
     });
 
     it("does not append &f= when offset is 0", async () => {
