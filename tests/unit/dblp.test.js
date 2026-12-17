@@ -5,7 +5,6 @@ import {
   describeHttpError,
   assertDblpData,
   withAppParam,
-  toApiUrl,
   dblpFetch,
   fetchDblpBibtex,
   resetRequestThrottle,
@@ -126,27 +125,6 @@ describe("dblp response helpers", () => {
     });
   });
 
-  describe("toApiUrl", () => {
-    it("maps a dblp website URL to the same path on the API server", () => {
-      expect(toApiUrl("https://dblp.org/rec/journals/x/Y21.bib?param=1")).toBe(
-        "https://api.dblp.org/v1/rec/journals/x/Y21.bib?param=1"
-      );
-      expect(toApiUrl("https://dblp.org/search/publ/api?q=a%20b&format=json")).toBe(
-        "https://api.dblp.org/v1/search/publ/api?q=a%20b&format=json"
-      );
-    });
-
-    it.each([
-      "https://api.dblp.org/v1/rec/journals/x/Y21.bib",
-      "http://dblp.org/rec/x.bib",
-      "https://dblp.org.evil.example/rec/x.bib",
-      "https://dblp.org@evil.example/rec/x.bib",
-      "not a url",
-    ])("leaves any other URL unchanged: %j", (url) => {
-      expect(toApiUrl(url)).toBe(url);
-    });
-  });
-
   describe("dblpFetch", () => {
     const readText = (response) => response.text();
 
@@ -171,16 +149,9 @@ describe("dblp response helpers", () => {
       );
     });
 
-    it("sends a dblp website URL (e.g. from a persisted search) to the API server", async () => {
-      await dblpFetch("https://dblp.org/rec/journals/x/Y21.bib?param=1", readText);
-      expect(globalThis.fetch).toHaveBeenCalledWith(
-        "https://api.dblp.org/v1/rec/journals/x/Y21.bib?param=1&app=dblpSearch_unknown",
-        expect.any(Object)
-      );
-    });
-
     it.each([
       "https://evil.example/rec/x.bib",
+      "https://dblp.org/rec/x.bib",
       "https://dblp.org.evil.example/rec/x.bib",
       "https://dblp.org@evil.example/rec/x.bib",
       "http://dblp.org/rec/x.bib",
@@ -280,7 +251,7 @@ describe("dblp response helpers", () => {
         ...fakeResponse({ headers: { "Content-Type": "text/x-bibtex" } }),
         text: () => Promise.resolve("@article{DBLP:journals/x/Y21,"),
       });
-      await expect(fetchDblpBibtex("https://dblp.org/rec/journals/x/Y21.bib"))
+      await expect(fetchDblpBibtex("https://api.dblp.org/v1/rec/journals/x/Y21.bib"))
         .resolves.toBe("@article{DBLP:journals/x/Y21,");
     });
 
@@ -289,7 +260,7 @@ describe("dblp response helpers", () => {
         ...fakeResponse({ headers: { "Content-Type": "text/html" } }),
         text: () => Promise.resolve("<html></html>"),
       });
-      await expect(fetchDblpBibtex("https://dblp.org/rec/journals/x/Y21.bib"))
+      await expect(fetchDblpBibtex("https://api.dblp.org/v1/rec/journals/x/Y21.bib"))
         .rejects.toMatchObject({ name: "HttpError", message: DBLP_CHALLENGE_MESSAGE });
     });
   });

@@ -147,6 +147,7 @@ describe("PublicationModel", () => {
       const pub = {
         type: "Journal Articles",
         title: "Test Paper",
+        key: "journals/tse/Smith23",
         url: "https://dblp.org/rec/journals/tse/Smith23",
         year: "2023",
         pages: "1-15",

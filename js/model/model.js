@@ -9,7 +9,7 @@
 console.log("model.js loaded");
 const browser = globalThis.browser || chrome;
 
-import { assertDblpData, DBLP_API_BASE, dblpFetch, toApiUrl } from "../utils/dblp.js";
+import { assertDblpData, DBLP_API_BASE, dblpFetch } from "../utils/dblp.js";
 
 /**
  * Result of one search, sent back to the popup that asked for it.
@@ -270,8 +270,7 @@ export class PublicationModel {
       pages: pub.pages,
       doi: pub.doi ? pub.doi : "N/A",
       doiURL: pub.ee,
-      // pub.url is the record page on dblp.org; BibTeX comes from the API server
-      bibtexLink: toApiUrl(pub.url + ".bib?param=1"),
+      bibtexLink: `${DBLP_API_BASE}/rec/${pub.key}.bib?param=1`,
       access: pub.access,
     };
   }

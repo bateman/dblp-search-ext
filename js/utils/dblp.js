@@ -25,13 +25,6 @@ export const DBLP_APP_NAME = "dblpSearch";
 export const DBLP_API_BASE = "https://api.dblp.org/v1";
 
 /**
- * Origin of dblp's website, whose URLs (e.g. record links in search results,
- * or BibTeX links in searches persisted before the API moved) map to the API.
- * @type {string}
- */
-const DBLP_WEBSITE_ORIGIN = "https://dblp.org";
-
-/**
  * Allowlist of origins dblpFetch() will contact.
  * @type {Set<string>}
  */
@@ -100,49 +93,23 @@ export function resetRequestThrottle() {
 }
 
 /**
- * Parses a URL without throwing.
- * @param {string} url - The URL to parse
- * @returns {URL|null} The parsed URL, or null if it is malformed
- */
-function parseUrl(url) {
-  try {
-    return new URL(url);
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Returns the origin of a URL (e.g. "https://api.dblp.org").
  * @param {string} url - The URL to inspect
  * @returns {string} The origin, or "" if the URL is malformed
  */
 function getUrlOrigin(url) {
-  const parsed = parseUrl(url);
-  return parsed ? parsed.origin : "";
-}
-
-/**
- * Maps a dblp website URL to the same resource on the API server
- * (`https://dblp.org/<path>` to `https://api.dblp.org/v1/<path>`); other URLs
- * are returned unchanged.
- * @param {string} url - A dblp URL, e.g. https://dblp.org/rec/journals/x/Y21.bib
- * @returns {string} The API URL, e.g. https://api.dblp.org/v1/rec/journals/x/Y21.bib
- */
-export function toApiUrl(url) {
-  const parsed = parseUrl(url);
-  if (parsed && parsed.origin === DBLP_WEBSITE_ORIGIN) {
-    return `${DBLP_API_BASE}${parsed.pathname}${parsed.search}`;
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
   }
-  return url;
 }
 
 /**
  * Fetches a dblp API URL with the `app` parameter, at most one request per
  * second from the calling context, and a timeout that starts once the request
- * leaves the queue and also covers reading the body. dblp website URLs are
- * sent to the API server instead (see toApiUrl()); any other URL outside
- * https://api.dblp.org is refused: they may come from dblp API responses or
+ * leaves the queue and also covers reading the body. URLs outside
+ * https://api.dblp.org are refused: they may come from dblp API responses or
  * persisted storage.
  * @param {string} url - A dblp API or BibTeX URL
  * @param {function(Response): *} readResponse - Checks the response and reads
@@ -152,13 +119,12 @@ export function toApiUrl(url) {
  *   timeout; errors from fetch() or readResponse
  */
 export async function dblpFetch(url, readResponse) {
-  const apiUrl = toApiUrl(url);
-  if (DBLP_ALLOWED_ORIGINS.has(getUrlOrigin(apiUrl))) {
+  if (DBLP_ALLOWED_ORIGINS.has(getUrlOrigin(url))) {
     await waitForRequestSlot();
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), DBLP_FETCH_TIMEOUT_MS);
     try {
-      const response = await fetch(withAppParam(apiUrl), { signal: controller.signal });
+      const response = await fetch(withAppParam(url), { signal: controller.signal });
       return await readResponse(response);
     } finally {
       clearTimeout(timeoutId);
@@ -246,8 +212,7 @@ export function assertDblpData(response) {
 
 /**
  * Downloads a BibTeX entry from dblp, refusing error and anti-bot pages.
- * @param {string} url - dblp BibTeX URL (website URLs go to the API server;
- *   other origins are refused)
+ * @param {string} url - dblp BibTeX URL (other origins are refused)
  * @returns {Promise<string>} The raw BibTeX text
  * @throws {Error} "HttpError" when dblp sends no BibTeX; errors from dblpFetch()
  */
