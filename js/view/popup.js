@@ -17,19 +17,26 @@ import {
 console.log("popup.js loaded");
 const browser = window.msBrowser || window.browser || window.chrome;
 
-// Track currently selected row for keyboard navigation
+// Index of the row with keyboard focus (the "active" row), -1 for none
 let selectedRowIndex = -1;
 
-// Publication types in filter-menu order, with their filter label and color
+// Indexes of all selected rows. Shift+arrows, Shift+click and Ctrl/Cmd+click
+// select several rows, whose BibTeX C then copies as one block.
+const selectedRows = new Set();
+
+// Row a Shift+click or Shift+arrow range starts from
+let selectionAnchor = -1;
+
+// Publication types in filter-menu order, with their label and color
 const PUB_TYPES = [
-  { type: "article", label: "Article", color: "#c32b72" },
-  { type: "inproceedings", label: "Conf", color: "#196ca3" },
+  { type: "article", label: "Journal article", color: "#c32b72" },
+  { type: "inproceedings", label: "Conference paper", color: "#196ca3" },
   { type: "book", label: "Book", color: "#ffd500" },
-  { type: "incollection", label: "Chapter", color: "#ef942d" },
-  { type: "editor", label: "Editor", color: "#33c3ba" },
-  { type: "misc", label: "Misc", color: "#606b70" },
-  { type: "refwork", label: "Ref", color: "#96ad2c" },
-  { type: "data", label: "Data", color: "#885522" }
+  { type: "incollection", label: "Book chapter", color: "#ef942d" },
+  { type: "editor", label: "Edited volume", color: "#33c3ba" },
+  { type: "misc", label: "Other", color: "#606b70" },
+  { type: "refwork", label: "Reference work", color: "#96ad2c" },
+  { type: "data", label: "Data or artifact", color: "#885522" }
 ];
 
 // Track current sort and filter settings
@@ -72,22 +79,33 @@ let submittedTitle = "";
 // How long (ms) the "Results cleared" status offers to undo the clear
 const UNDO_CLEAR_MS = 6000;
 
+// After this many row shortcuts the keyboard tip starts collapsed
+const HINT_COLLAPSE_AFTER_USES = 5;
+
+// Row shortcuts used so far (storage key "shortcutUses"), read at startup
+let shortcutUses = 0;
+
 // =====================================
 // Event Listeners
 // =====================================
 
 document.addEventListener("DOMContentLoaded", function () {
-  // Display extension version in the footer
-  document.getElementById("version").textContent = browser.runtime.getManifest().version;
-
   // Restore popup width from storage
   restorePopupWidth();
 
   // Prime the cached Save to Zotero option state
   refreshZoteroButtonVisibility();
 
+  // How often the row shortcuts were used decides whether the tip starts open
+  browser.storage.local.get({ shortcutUses: 0 }, function (items) {
+    shortcutUses = Number(items.shortcutUses) || 0;
+  });
+
   // if the content of the popup was saved in the local storage, then restore it
   restoreResultsFromStorage();
+
+  document.getElementById("optionsButton").addEventListener("click", openOptions);
+  document.getElementById("emptyOptionsLink").addEventListener("click", openOptions);
 
   const queryInputField = document.getElementById("paperTitle");
   if (queryInputField) {
@@ -172,6 +190,15 @@ document.addEventListener("DOMContentLoaded", function () {
 });
 
 /**
+ * Opens the extension's options page
+ */
+function openOptions() {
+  Promise.resolve(browser.runtime.openOptionsPage()).catch(function (err) {
+    console.error("Could not open the options page: ", err);
+  });
+}
+
+/**
  * Checks if keyboard shortcuts should be ignored based on active element
  * @returns {boolean} True if shortcuts should be ignored
  */
@@ -195,64 +222,75 @@ function handleSearchInputArrowKeys(event, rows, queryInputField) {
   }
   if ((event.key === "ArrowDown" || event.key === "ArrowUp") && rows.length > 0) {
     event.preventDefault();
-    queryInputField.blur();
-    selectedRowIndex = 0;
-    const firstRow = rows.item(0);
-    if (firstRow) {
-      firstRow.classList.add("selected");
-      firstRow.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    }
+    selectRow(0);
+    rows.item(0).scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
   return true;
 }
 
+// Row shortcut letters and their actions (the context menu shows the same
+// letters). Each action takes the active row.
+const ROW_SHORTCUTS = new Map([
+  ["c", copySelectionOrRow],
+  ["d", downloadSelectedRowBibtex],
+  ["z", saveSelectedRowZotero],
+  ["b", openSelectedRowDblp],
+  ["o", openSelectedRowDoi],
+  ["i", copyRowDoi],
+]);
+
 /**
- * Executes keyboard shortcut action on selected row
- * @param {string} key - The pressed key
+ * Executes the row shortcut of a key press on the active row
+ * @param {KeyboardEvent} event - The keyboard event
  * @param {NodeList} rows - The result table rows
  */
-function executeRowShortcut(key, rows) {
-  if (selectedRowIndex < 0 || selectedRowIndex >= rows.length) {
+function executeRowShortcut(event, rows) {
+  const action = hasModifierKey(event) ? null : ROW_SHORTCUTS.get(event.key.toLowerCase());
+  if (!action || selectedRowIndex < 0 || selectedRowIndex >= rows.length) {
     return;
   }
-  const selectedRow = rows.item(selectedRowIndex);
-  switch (key.toLowerCase()) {
-    case "c":
-      copySelectedRowBibtex(selectedRow);
-      break;
-    case "d":
-      downloadSelectedRowBibtex(selectedRow);
-      break;
-    case "z":
-      saveSelectedRowZotero(selectedRow);
-      break;
-    case "b":
-      openSelectedRowDblp(selectedRow);
-      break;
-    case "o":
-      openSelectedRowDoi(selectedRow);
-      break;
+  action(rows.item(selectedRowIndex));
+  recordShortcutUse();
+}
+
+/**
+ * Counts row shortcut uses until the keyboard tip starts collapsed
+ */
+function recordShortcutUse() {
+  if (shortcutUses < HINT_COLLAPSE_AFTER_USES) {
+    shortcutUses++;
+    browser.storage.local.set({ shortcutUses: shortcutUses });
   }
 }
 
 /**
- * Handles arrow key navigation in results table
+ * Handles the row keys: arrows (with Shift to extend the selection) and
+ * Shift+F10 or the context-menu key to open the row actions menu
  * @param {KeyboardEvent} event - The keyboard event
  * @param {NodeList} rows - The result table rows
  * @returns {boolean} True if the event was handled
  */
-function handleArrowNavigation(event, rows) {
-  if (event.key === "ArrowDown") {
+function handleRowNavigationKeys(event, rows) {
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
-    navigateRows(rows, 1);
+    navigateRows(rows, event.key === "ArrowDown" ? 1 : -1, event.shiftKey);
     return true;
   }
-  if (event.key === "ArrowUp") {
+  if (isContextMenuKey(event) && selectedRowIndex >= 0) {
     event.preventDefault();
-    navigateRows(rows, -1);
+    openContextMenuAtRow(rows.item(selectedRowIndex));
     return true;
   }
   return false;
+}
+
+/**
+ * Checks for the keys that open a context menu from the keyboard
+ * @param {KeyboardEvent} event - The keyboard event
+ * @returns {boolean} True for Shift+F10 and the context-menu key
+ */
+function isContextMenuKey(event) {
+  return event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
 }
 
 /**
@@ -260,7 +298,10 @@ function handleArrowNavigation(event, rows) {
  * @param {KeyboardEvent} event - The keyboard event
  */
 function handleKeyboardShortcuts(event) {
-  const rows = document.querySelectorAll("#results-table tbody tr");
+  if (handleOverlayKeys(event)) {
+    return;
+  }
+  const rows = document.querySelectorAll("#results-table tbody tr[data-index]");
   const queryInputField = document.getElementById("paperTitle");
 
   if (handleSearchInputArrowKeys(event, rows, queryInputField)) {
@@ -271,18 +312,36 @@ function handleKeyboardShortcuts(event) {
     return;
   }
 
-  if (handleArrowNavigation(event, rows)) {
+  if (handleRowNavigationKeys(event, rows)) {
     return;
   }
+  executeRowShortcut(event, rows);
+}
 
-  if (hasModifierKey(event)) {
-    return;
-  }
+/**
+ * Gives keys to the open context menu or type filter first
+ * @param {KeyboardEvent} event - The keyboard event
+ * @returns {boolean} True if the menu or the filter took the key
+ */
+function handleOverlayKeys(event) {
+  return handleContextMenuKeys(event) || handleFilterDropdownKeys(event);
+}
 
-  const key = event.key.toLowerCase();
-  if (["c", "d", "z", "b", "o"].includes(key)) {
-    executeRowShortcut(event.key, rows);
+/**
+ * Closes the open type filter on Escape and returns focus to its button
+ * @param {KeyboardEvent} event - The keyboard event
+ * @returns {boolean} True if the filter was closed
+ */
+function handleFilterDropdownKeys(event) {
+  if (event.key !== "Escape" || !document.querySelector(".filter-dropdown.show")) {
+    return false;
   }
+  closeFilterDropdowns();
+  const filterBtn = document.querySelector(".filter-btn");
+  if (filterBtn) {
+    filterBtn.focus();
+  }
+  return true;
 }
 
 /**
@@ -473,6 +532,8 @@ function requestClearResults(clearTitle = true) {
   if (clearTitle) {
     document.getElementById("paperTitle").value = "";
   }
+  // The getting-started text shows after Clear, not while a search runs
+  document.getElementById("empty-state").hidden = !clearTitle;
   resetFiltersAndSort();
   updatePublicationsCount("RESET", 0);
   clearResultsTable();
@@ -487,15 +548,27 @@ function requestClearResults(clearTitle = true) {
  * @param {number} totalHits - Total number of matching publications
  * @param {number} sentHits - Number of publications in the current response
  * @param {number} excludedCount - CoRR abs entries hidden from the current response
- * @returns {string} e.g. " (3 CoRR abs entries hidden)", or "" when none
+ * @returns {string} e.g. " · 3 arXiv preprints hidden", or "" when none
  */
 function describeHiddenEntries(totalHits, sentHits, excludedCount) {
   if (excludedCount <= 0) {
     return "";
   }
-  const entries = excludedCount === 1 ? "entry" : "entries";
+  const preprints = excludedCount === 1 ? "preprint" : "preprints";
   const where = totalHits > sentHits ? " on this page" : "";
-  return ` (${excludedCount} CoRR abs ${entries} hidden${where})`;
+  return ` · ${excludedCount} arXiv ${preprints} hidden${where}`;
+}
+
+/**
+ * Describes a successful search for the count line
+ * @param {number} totalHits - Total number of matching publications
+ * @returns {string} e.g. "128 results for “sentiment”", or a no-results hint
+ */
+function describeResultCount(totalHits) {
+  if (totalHits === 0) {
+    return `No results for “${submittedTitle}”. Try fewer words, or check the spelling.`;
+  }
+  return `${totalHits} ${totalHits === 1 ? "result" : "results"} for “${submittedTitle}”`;
 }
 
 /**
@@ -523,7 +596,7 @@ function updatePublicationsCount(
       message = errorMessage || `Query failed (${responseStatus}).`;
       count.classList.add("error");
     } else {
-      message = `Query ${responseStatus}: found ${totalHits}` +
+      message = describeResultCount(totalHits) +
         describeHiddenEntries(totalHits, sentHits, excludedCount);
       count.classList.remove("error");
     }
@@ -551,44 +624,88 @@ function createTypeCell(type) {
   const cell = document.createElement("td");
   const img = document.createElement("img");
   const safeType = normalizeType(type);
+  const label = PUB_TYPES.find((t) => t.type === safeType).label;
   img.className = safeType;
-  img.title = safeType;
+  img.title = label;
+  img.alt = label;
   img.src = "../images/pub-type.png";
   cell.appendChild(img);
   return cell;
 }
 
 /**
- * Creates a table cell with a linked title
- * @param {string} title - Publication title
- * @param {string} permaLink - DBLP permalink
+ * Creates a table cell with a linked title, followed by the first author and
+ * venue (shown only once the narrow popup hides their columns)
+ * @param {Object} result - Publication data
  * @returns {HTMLTableCellElement} The created cell
  */
-function createTitleCell(title, permaLink) {
+function createTitleCell(result) {
   const cell = document.createElement("td");
   const link = document.createElement("a");
-  link.href = isValidURL(permaLink) ? permaLink : "#";
+  link.href = isValidURL(result.permaLink) ? result.permaLink : "#";
   link.target = "_blank";
   link.rel = "noopener noreferrer";
-  link.title = permaLink || "";
-  link.textContent = title;
+  link.title = result.permaLink || "";
+  link.textContent = result.title;
+  // Rows are reached with the arrow keys; B opens this link
+  link.tabIndex = -1;
   cell.appendChild(link);
+
+  const meta = describeTitleMeta(result.authors, result.venue);
+  if (meta) {
+    const metaLine = document.createElement("span");
+    metaLine.className = "title-meta";
+    metaLine.textContent = meta;
+    cell.appendChild(metaLine);
+  }
   return cell;
 }
 
 /**
- * Creates a table cell with DOI link
- * @param {string} doi - DOI identifier
- * @param {string} doiURL - DOI URL
+ * Describes the first author and venue, e.g. "A. Smith et al. · ICSE"
+ * @param {string[]} authors - The authors
+ * @param {string} venue - The venue
+ * @returns {string} The description, or "" when both are missing
+ */
+function describeTitleMeta(authors, venue) {
+  const list = Array.isArray(authors) ? authors : [];
+  const authorPart = list.length > 1 ? `${list[0]} et al.` : list.join("");
+  return [authorPart, venue].filter(Boolean).join(" · ");
+}
+
+/**
+ * Checks whether a publication's doi field holds a DOI
+ * @param {string} doi - The doi field ("N/A" when missing)
+ * @returns {boolean} True for a real DOI
+ */
+function isDoi(doi) {
+  return Boolean(doi) && doi !== "N/A";
+}
+
+/**
+ * Creates a table cell with the DOI link; without a DOI, the link goes to
+ * the publisher page dblp lists, and without either the cell shows a dash
+ * @param {string} doi - DOI identifier ("N/A" when missing)
+ * @param {string} doiURL - DOI or publisher URL
  * @returns {HTMLTableCellElement} The created cell
  */
 function createDoiCell(doi, doiURL) {
   const cell = document.createElement("td");
+  if (!isValidURL(doiURL)) {
+    const none = document.createElement("span");
+    none.className = "no-doi";
+    none.title = "No DOI";
+    none.textContent = "\u2014"; // —
+    cell.appendChild(none);
+    return cell;
+  }
   const link = document.createElement("a");
-  link.href = isValidURL(doiURL) ? doiURL : "#";
+  link.href = doiURL;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
-  link.textContent = doi;
+  link.tabIndex = -1;
+  link.textContent = isDoi(doi) ? doi : "Publisher";
+  link.title = isDoi(doi) ? `Open DOI ${doi}` : "No DOI: open the publisher page";
   cell.appendChild(link);
   return cell;
 }
@@ -606,6 +723,7 @@ function createAccessCell(access) {
   const validAccess = ["open", "closed"].includes(access) ? access : "closed";
   img.src = `../images/${validAccess}-access.png`;
   img.title = `This publication is ${validAccess} access`;
+  img.alt = validAccess === "open" ? "Open access" : "Closed access";
   cell.appendChild(img);
   return cell;
 }
@@ -622,11 +740,16 @@ function createBibtexButton(bibtexLink, className, title, iconSrc) {
   const button = document.createElement("button");
   button.className = className;
   button.title = title;
+  button.setAttribute("aria-label", title);
+  // Rows are reached with the arrow keys and act with C, D and Z, so the
+  // buttons stay out of the Tab order
+  button.tabIndex = -1;
   if (isValidURL(bibtexLink)) {
     button.dataset.url = bibtexLink;
   }
   const img = document.createElement("img");
   img.src = iconSrc;
+  img.alt = "";
   button.appendChild(img);
   return button;
 }
@@ -670,12 +793,16 @@ function createBibtexCell(bibtexLink) {
 function createPublicationRow(result, index) {
   const row = document.createElement("tr");
   row.dataset.index = index;
+  // Roving focus: only one row is in the Tab order
+  row.tabIndex = index === 0 ? 0 : -1;
+  row.setAttribute("aria-selected", "false");
   row.dataset.dblpUrl = result.permaLink || "";
   row.dataset.doiUrl = result.doiURL || "";
+  row.dataset.doi = isDoi(result.doi) ? result.doi : "";
   row.dataset.bibtexUrl = result.bibtexLink || "";
 
   row.appendChild(createTypeCell(result.type));
-  row.appendChild(createTitleCell(result.title, result.permaLink));
+  row.appendChild(createTitleCell(result));
 
   const authorsCell = document.createElement("td");
   const authors = Array.isArray(result.authors) ? result.authors : [];
@@ -700,13 +827,27 @@ function createPublicationRow(result, index) {
   row.appendChild(createAccessCell(result.access));
   row.appendChild(createBibtexCell(result.bibtexLink));
 
-  // Add click handler to select row
+  // Add click handler to select row: Shift extends, Ctrl/Cmd toggles
   row.addEventListener("click", function (e) {
     // Don't select if clicking on a link or button (or their children)
     if (e.target.closest("a") || e.target.closest("button")) {
       return;
     }
-    selectRow(index);
+    selectRow(index, selectionModeOf(e));
+  });
+
+  // Shift+click selects rows, not text
+  row.addEventListener("mousedown", function (e) {
+    if (e.shiftKey) {
+      e.preventDefault();
+    }
+  });
+
+  // Tabbing into the table selects the row that gets focus
+  row.addEventListener("focus", function () {
+    if (selectedRowIndex !== index && row.matches(":focus-visible")) {
+      selectRow(index);
+    }
   });
 
   // Add right-click handler to open the actions context menu
@@ -733,19 +874,18 @@ function normalizeType(type) {
  * @returns {string|number} The sortable value
  */
 function getSortValue(pub, field) {
-  if (field === "year") {
-    return parseInt(pub.year, 10) || 0;
-  }
-  if (field === "venue") {
-    return (pub.venue || "").toLowerCase();
-  }
-  if (field === "author") {
-    return Array.isArray(pub.authors) && pub.authors.length > 0
-      ? pub.authors[0].toLowerCase()
-      : "";
-  }
-  return "";
+  const sortKey = SORT_KEYS.get(field);
+  return sortKey ? sortKey(pub) : "";
 }
+
+// Sort key of each sortable column
+const SORT_KEYS = new Map([
+  ["year", (pub) => parseInt(pub.year, 10) || 0],
+  ["venue", (pub) => (pub.venue || "").toLowerCase()],
+  ["title", (pub) => (pub.title || "").toLowerCase()],
+  ["author", (pub) =>
+    Array.isArray(pub.authors) && pub.authors.length > 0 ? pub.authors[0].toLowerCase() : ""],
+]);
 
 /**
  * Compares two values for sorting
@@ -797,10 +937,6 @@ function applyFiltersAndSort(publications) {
  * @returns {string} Sort indicator character
  */
 function getSortIndicator(field) {
-  if (field === "none") {
-    // Title column shows indicator only when in default order
-    return currentSort.field === "none" ? "\u2022" : ""; // • or empty
-  }
   if (currentSort.field !== field) {
     return "\u2195"; // ↕ (unsorted)
   }
@@ -808,22 +944,38 @@ function getSortIndicator(field) {
 }
 
 /**
- * Handles click on a sortable column header
- * @param {string} field - The field to sort by ("none" resets to default order)
+ * Gets the aria-sort value of a column
+ * @param {string} field - The field name
+ * @returns {string} "ascending", "descending" or "none"
+ */
+function getAriaSort(field) {
+  if (currentSort.field !== field) {
+    return "none";
+  }
+  return currentSort.direction === "asc" ? "ascending" : "descending";
+}
+
+/**
+ * Handles click on a sortable column header. Each column cycles through its
+ * first direction (newest first for Year, A-Z for the others), the reverse,
+ * and back to dblp's relevance order.
+ * @param {string} field - The field to sort by
  */
 function handleSortClick(field) {
-  if (field === "none") {
-    // Reset to default API order
-    currentSort = { field: "none", direction: "asc" };
-  } else if (currentSort.field === field) {
-    // Toggle direction if same field
-    currentSort.direction = currentSort.direction === "asc" ? "desc" : "asc";
+  const firstDirection = field === "year" ? "desc" : "asc";
+  if (currentSort.field !== field) {
+    currentSort = { field: field, direction: firstDirection };
+  } else if (currentSort.direction === firstDirection) {
+    currentSort.direction = firstDirection === "asc" ? "desc" : "asc";
   } else {
-    // New field, default to descending for year, ascending for others
-    currentSort.field = field;
-    currentSort.direction = field === "year" ? "desc" : "asc";
+    currentSort = { field: "none", direction: "asc" };
   }
   rebuildTableWithFilters();
+  // The header was rebuilt: keep focus on the column's sort button
+  const button = document.querySelector(`.sort-btn[data-field="${field}"]`);
+  if (button) {
+    button.focus();
+  }
 }
 
 /**
@@ -836,27 +988,134 @@ function createSortableHeader(text, field) {
   const th = document.createElement("th");
   th.scope = "col";
   th.className = "sortable-header";
-  th.dataset.field = field;
-  th.title = field === "none" ? "Click to reset to default order" : "Click to sort by " + text;
+  th.setAttribute("aria-sort", getAriaSort(field));
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "sort-btn";
+  button.dataset.field = field;
+  button.title = `Sort by ${text}; click again to reverse, a third time for dblp's relevance order`;
 
   const textSpan = document.createElement("span");
   textSpan.textContent = text;
-  th.appendChild(textSpan);
+  button.appendChild(textSpan);
 
   const indicator = document.createElement("span");
   indicator.className = "sort-indicator";
+  indicator.setAttribute("aria-hidden", "true");
   indicator.textContent = getSortIndicator(field);
-  th.appendChild(indicator);
+  button.appendChild(indicator);
 
-  th.addEventListener("click", function() {
+  button.addEventListener("click", function() {
     handleSortClick(field);
   });
 
+  th.appendChild(button);
   return th;
 }
 
 /**
- * Creates the type column header with filter dropdown
+ * Counts the publications of each type
+ * @param {Object[]} publications - The publications
+ * @returns {Map<string, number>} Count per (normalized) type
+ */
+function countTypes(publications) {
+  const counts = new Map();
+  publications.forEach(function (pub) {
+    const type = normalizeType(pub.type);
+    counts.set(type, (counts.get(type) || 0) + 1);
+  });
+  return counts;
+}
+
+/**
+ * Creates one checkbox item of the type filter
+ * @param {Object} ft - The type, from PUB_TYPES
+ * @param {number} count - Results of this type on the page
+ * @returns {HTMLLabelElement} The item
+ */
+function createFilterItem(ft, count) {
+  const item = document.createElement("label");
+  item.className = "filter-dropdown-item";
+
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.dataset.type = ft.type;
+  checkbox.checked = !hiddenTypes.has(ft.type);
+
+  checkbox.addEventListener("change", function(e) {
+    e.stopPropagation();
+    if (this.checked) {
+      hiddenTypes.delete(ft.type);
+    } else {
+      hiddenTypes.add(ft.type);
+    }
+    rebuildFilterAndFocus(`input[data-type="${ft.type}"]`);
+  });
+
+  const colorBox = document.createElement("span");
+  colorBox.className = "filter-color-box";
+  colorBox.style.backgroundColor = ft.color;
+
+  const label = document.createElement("span");
+  label.textContent = ft.label;
+
+  const countSpan = document.createElement("span");
+  countSpan.className = "filter-count";
+  countSpan.textContent = `(${count})`;
+
+  item.appendChild(checkbox);
+  item.appendChild(colorBox);
+  item.appendChild(label);
+  item.appendChild(countSpan);
+  return item;
+}
+
+/**
+ * Rebuilds the table after a filter change, keeping the filter open and
+ * focus on the control that changed it
+ * @param {string} selector - Selector of the control, inside the filter
+ */
+function rebuildFilterAndFocus(selector) {
+  keepFilterDropdownOpen = true;
+  rebuildTableWithFilters();
+  const control = document.querySelector(".filter-dropdown " + selector);
+  if (control) {
+    control.focus();
+  }
+}
+
+/**
+ * Creates the "Show all" button of the type filter
+ * @returns {HTMLButtonElement} The button
+ */
+function createShowAllButton() {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "filter-show-all";
+  button.textContent = "Show all types";
+  button.addEventListener("click", function () {
+    hiddenTypes.clear();
+    rebuildFilterAndFocus("input");
+  });
+  return button;
+}
+
+/**
+ * Closes the type filter dropdowns
+ */
+function closeFilterDropdowns() {
+  document.querySelectorAll(".filter-dropdown.show").forEach(function(d) {
+    d.classList.remove("show");
+  });
+  document.querySelectorAll(".filter-btn").forEach(function(btn) {
+    btn.setAttribute("aria-expanded", "false");
+  });
+}
+
+/**
+ * Creates the type column header with filter dropdown. The filter lists the
+ * types on this page, with their counts, plus any type hidden earlier.
  * @returns {HTMLTableCellElement} The header cell with filter
  */
 function createTypeFilterHeader() {
@@ -868,56 +1127,34 @@ function createTypeFilterHeader() {
   wrapper.className = "filter-header-wrapper";
 
   const filterBtn = document.createElement("button");
+  filterBtn.type = "button";
   filterBtn.className = "filter-btn" + (hiddenTypes.size > 0 ? " active" : "");
   filterBtn.title = "Filter by type";
+  filterBtn.setAttribute("aria-label", "Filter by type");
+  filterBtn.setAttribute("aria-haspopup", "true");
+  filterBtn.setAttribute("aria-expanded", String(keepFilterDropdownOpen));
   filterBtn.textContent = "\u25BC"; // ▼
 
   const dropdown = document.createElement("div");
   dropdown.className = "filter-dropdown" + (keepFilterDropdownOpen ? " show" : "");
   keepFilterDropdownOpen = false;
 
-  PUB_TYPES.forEach(function(ft) {
-    const item = document.createElement("label");
-    item.className = "filter-dropdown-item";
-
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.dataset.type = ft.type;
-    checkbox.checked = !hiddenTypes.has(ft.type);
-
-    checkbox.addEventListener("change", function(e) {
-      e.stopPropagation();
-      if (this.checked) {
-        hiddenTypes.delete(ft.type);
-      } else {
-        hiddenTypes.add(ft.type);
-      }
-      keepFilterDropdownOpen = true;
-      rebuildTableWithFilters();
+  const counts = countTypes(originalPublications);
+  PUB_TYPES.filter((ft) => counts.has(ft.type) || hiddenTypes.has(ft.type))
+    .forEach(function(ft) {
+      dropdown.appendChild(createFilterItem(ft, counts.get(ft.type) || 0));
     });
-
-    const colorBox = document.createElement("span");
-    colorBox.className = "filter-color-box";
-    colorBox.style.backgroundColor = ft.color;
-
-    const label = document.createElement("span");
-    label.textContent = ft.label;
-
-    item.appendChild(checkbox);
-    item.appendChild(colorBox);
-    item.appendChild(label);
-    dropdown.appendChild(item);
-  });
+  if (hiddenTypes.size > 0) {
+    dropdown.appendChild(createShowAllButton());
+  }
 
   filterBtn.addEventListener("click", function(e) {
     e.stopPropagation();
     const wasOpen = dropdown.classList.contains("show");
-    // Close any other open dropdowns first
-    document.querySelectorAll(".filter-dropdown.show").forEach(function(d) {
-      d.classList.remove("show");
-    });
+    closeFilterDropdowns();
     if (!wasOpen) {
       dropdown.classList.add("show");
+      filterBtn.setAttribute("aria-expanded", "true");
     }
   });
 
@@ -935,9 +1172,7 @@ function createTypeFilterHeader() {
 
 // Global click handler to close filter dropdowns and context menu (added once)
 document.addEventListener("click", function() {
-  document.querySelectorAll(".filter-dropdown.show").forEach(function(d) {
-    d.classList.remove("show");
-  });
+  closeFilterDropdowns();
   hideContextMenu();
 });
 
@@ -960,10 +1195,9 @@ function createTableHeader() {
   // Type column with filter dropdown
   headerRow.appendChild(createTypeFilterHeader());
 
-  // Title column (click to reset to default API order)
-  headerRow.appendChild(createSortableHeader("Title", "none"));
+  // Sortable columns: Title, Authors, Year, Venue
+  headerRow.appendChild(createSortableHeader("Title", "title"));
 
-  // Sortable columns: Authors, Year, Venue
   headerRow.appendChild(createSortableHeader("Authors", "author"));
   headerRow.appendChild(createSortableHeader("Year", "year"));
   headerRow.appendChild(createSortableHeader("Venue", "venue"));
@@ -999,11 +1233,15 @@ function displayTableWithPublications(publications) {
   if (!originalPublications || originalPublications.length === 0) {
     return;
   }
+  document.getElementById("empty-state").hidden = true;
 
-  // Create table (always show header so filters remain accessible)
+  // Create table (always show header so filters remain accessible). Rows are
+  // selected with the arrow keys, so the table is a grid of selectable rows.
   const table = document.createElement("table");
   table.id = "results-table";
-  table.className = "table table-striped table-hover";
+  table.setAttribute("role", "grid");
+  table.setAttribute("aria-label", "Search results");
+  table.setAttribute("aria-multiselectable", "true");
 
   // Create header with integrated sort/filter controls
   table.appendChild(createTableHeader());
@@ -1027,10 +1265,7 @@ function displayTableWithPublications(publications) {
   table.appendChild(tbody);
 
   // Add keyboard shortcuts hint above the table
-  const hint = document.createElement("div");
-  hint.id = "keyboard-hint";
-  hint.textContent = buildKeyboardHint();
-  results.appendChild(hint);
+  results.appendChild(createKeyboardHint());
 
   results.appendChild(table);
 
@@ -1104,6 +1339,7 @@ function restoreResultsFromStorage() {
       const searchData = parseSearchWithDefaults(items);
 
       if (searchData.publications.length === 0) {
+        document.getElementById("empty-state").hidden = false;
         return;
       }
       submittedTitle = searchData.paperTitle;
@@ -1232,66 +1468,136 @@ function addSaveZoteroButtonEventListener() {
  * Navigates through result rows using arrow keys
  * @param {NodeList} rows - List of table row elements
  * @param {number} direction - Direction to navigate (1 for down, -1 for up)
+ * @param {boolean} [extend=false] - Extend the selection (Shift held)
  */
-function navigateRows(rows, direction) {
-  // Remove selection from current row
-  const currentRow = rows.item(selectedRowIndex);
-  if (currentRow) {
-    currentRow.classList.remove("selected");
-  }
-
-  // Calculate new index
-  if (selectedRowIndex === -1) {
-    // No row selected yet, always start from first row
-    selectedRowIndex = 0;
-  } else {
-    selectedRowIndex += direction;
-  }
-
-  // Clamp to valid range
-  if (selectedRowIndex < 0) {
-    selectedRowIndex = 0;
-  } else if (selectedRowIndex >= rows.length) {
-    selectedRowIndex = rows.length - 1;
-  }
-
-  // Select new row
-  const newRow = rows.item(selectedRowIndex);
-  if (newRow) {
-    newRow.classList.add("selected");
-    newRow.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }
+function navigateRows(rows, direction, extend = false) {
+  // With no row selected yet, always start from the first row
+  const target = selectedRowIndex === -1 ? 0 : selectedRowIndex + direction;
+  const index = Math.min(Math.max(target, 0), rows.length - 1);
+  selectRow(index, extend ? "range" : "single");
+  rows.item(index).scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
 /**
- * Resets the selected row index (called when table is rebuilt)
+ * Resets the selection (called when table is rebuilt)
  */
 function resetSelectedRow() {
   selectedRowIndex = -1;
+  selectionAnchor = -1;
+  selectedRows.clear();
 }
 
 /**
- * Selects a specific row by its index (used for click selection)
- * @param {number} index - The index of the row to select
+ * Gets the selection mode of a click from its modifier keys
+ * @param {MouseEvent} event - The click
+ * @returns {string} "range" (Shift), "toggle" (Ctrl/Cmd) or "single"
  */
-function selectRow(index) {
-  const rows = document.querySelectorAll("#results-table tbody tr");
+function selectionModeOf(event) {
+  if (event.shiftKey) {
+    return "range";
+  }
+  return event.ctrlKey || event.metaKey ? "toggle" : "single";
+}
+
+/**
+ * Selects the rows from the anchor to the given row
+ * @param {number} index - The row the range ends at
+ */
+function selectRange(index) {
+  if (selectionAnchor < 0) {
+    selectionAnchor = selectedRowIndex >= 0 ? selectedRowIndex : index;
+  }
+  selectedRows.clear();
+  const from = Math.min(selectionAnchor, index);
+  const to = Math.max(selectionAnchor, index);
+  for (let i = from; i <= to; i++) {
+    selectedRows.add(i);
+  }
+}
+
+/**
+ * Updates the selected set for a row selected in the given mode
+ * @param {number} index - The row
+ * @param {string} mode - "single", "range" or "toggle"
+ */
+function updateSelectedSet(index, mode) {
+  if (mode === "range") {
+    selectRange(index);
+    return;
+  }
+  if (mode === "toggle" && selectedRows.has(index)) {
+    selectedRows.delete(index);
+  } else if (mode === "toggle") {
+    selectedRows.add(index);
+  } else {
+    selectedRows.clear();
+    selectedRows.add(index);
+  }
+  selectionAnchor = index;
+}
+
+/**
+ * Selects a row and makes it the active, focused row
+ * @param {number} index - The index of the row to select
+ * @param {string} [mode="single"] - "single", "range" (Shift) or "toggle" (Ctrl/Cmd)
+ */
+function selectRow(index, mode = "single") {
+  const rows = document.querySelectorAll("#results-table tbody tr[data-index]");
   if (index < 0 || index >= rows.length) {
     return;
   }
-
-  // Remove selection from current row
-  const currentRow = rows.item(selectedRowIndex);
-  if (currentRow) {
-    currentRow.classList.remove("selected");
-  }
-
-  // Select new row
+  updateSelectedSet(index, mode);
   selectedRowIndex = index;
-  const newRow = rows.item(selectedRowIndex);
-  if (newRow) {
-    newRow.classList.add("selected");
+  rows.forEach(function (row, i) {
+    const selected = selectedRows.has(i);
+    row.classList.toggle("selected", selected);
+    row.setAttribute("aria-selected", String(selected));
+    row.tabIndex = i === index ? 0 : -1;
+  });
+  // The caller scrolls when needed: scrolling would close an opening menu
+  rows.item(index).focus({ preventScroll: true });
+}
+
+/**
+ * Gets the selected rows, in table order
+ * @returns {HTMLTableRowElement[]} The selected rows
+ */
+function getSelectedRowElements() {
+  const rows = document.querySelectorAll("#results-table tbody tr[data-index]");
+  return Array.from(rows).filter((row, i) => selectedRows.has(i));
+}
+
+/**
+ * Copies the BibTeX of all selected rows when the row is one of several
+ * selected, else of the row alone
+ * @param {HTMLTableRowElement} row - The active row
+ */
+function copySelectionOrRow(row) {
+  const selected = getSelectedRowElements();
+  if (selected.length > 1 && selected.includes(row)) {
+    copyRowsBibtex(selected);
+  } else {
+    copySelectedRowBibtex(row);
   }
+}
+
+/**
+ * Copies the BibTeX entries of several rows as one block
+ * @param {HTMLTableRowElement[]} rows - The rows
+ */
+function copyRowsBibtex(rows) {
+  const urls = rows.map((r) => r.dataset.bibtexUrl).filter((url) => isValidURL(url));
+  if (urls.length === 0) {
+    return;
+  }
+  // dblp gets one request per second, so a long selection takes a while
+  updateStatus(`Copying ${urls.length} BibTeX entries...`, 0);
+  Promise.all(urls.map(fetchAndProcessBibtex))
+    .then((entries) =>
+      writeToClipboard(entries.map((entry) => entry.data.trim()).join("\n\n") + "\n")
+    )
+    .then(() => updateStatus(`Copied ${urls.length} BibTeX entries to the clipboard`, 3000))
+    .catch(handleBibtexError);
 }
 
 /**
@@ -1345,7 +1651,7 @@ function openSelectedRowDblp(row) {
   if (dblpUrl && isValidURL(dblpUrl)) {
     browser.tabs.create({ url: dblpUrl });
   } else {
-    updateStatus("No DBLP link available", 2000);
+    updateStatus("No dblp link available", 2000);
   }
 }
 
@@ -1365,13 +1671,15 @@ function openSelectedRowDoi(row) {
 // Context Menu Functions
 // =====================================
 
-// Available actions in the row right-click context menu
+// Available actions in the row right-click context menu, with their
+// shortcut letters (see ROW_SHORTCUTS)
 const CONTEXT_MENU_ITEMS = [
-  { action: "copy", label: "Copy BibTeX", icon: "../images/copy.png" },
-  { action: "download", label: "Download BibTeX", icon: "../images/download.png" },
-  { action: "zotero", label: "Save to Zotero", icon: "../images/zotero.png" },
-  { action: "dblp", label: "Open on dblp", icon: "../images/open-in-tab.png" },
-  { action: "doi", label: "Resolve DOI", icon: "../images/open-in-tab.png" },
+  { action: "copy", key: "c", label: "Copy BibTeX", icon: "../images/copy.png" },
+  { action: "download", key: "d", label: "Download BibTeX", icon: "../images/download.png" },
+  { action: "zotero", key: "z", label: "Save to Zotero", icon: "../images/zotero.png" },
+  { action: "dblp", key: "b", label: "Open on dblp", icon: "../images/open-in-tab.png" },
+  { action: "doi", key: "o", label: "Open DOI or publisher page", icon: "../images/open-in-tab.png" },
+  { action: "copydoi", key: "i", label: "Copy DOI", icon: "../images/copy.png" },
 ];
 
 // Reusable context menu element and its current target row
@@ -1390,6 +1698,9 @@ function getRowUrlForAction(row, action) {
     case "download":
     case "zotero":
       return row.dataset.bibtexUrl;
+    case "copydoi":
+      // Not a URL: a DOI is available when the row has one
+      return row.dataset.doi ? "https://doi.org/" + row.dataset.doi : "";
     case "dblp":
       return row.dataset.dblpUrl;
     case "doi":
@@ -1400,58 +1711,58 @@ function getRowUrlForAction(row, action) {
 }
 
 /**
- * Executes a context menu action on the target row
- * @param {string} action - The action identifier
- * @param {HTMLTableRowElement} row - The target row element
- */
-function executeContextMenuAction(action, row) {
-  switch (action) {
-    case "copy":
-      copySelectedRowBibtex(row);
-      break;
-    case "download":
-      downloadSelectedRowBibtex(row);
-      break;
-    case "zotero":
-      saveSelectedRowZotero(row);
-      break;
-    case "dblp":
-      openSelectedRowDblp(row);
-      break;
-    case "doi":
-      openSelectedRowDoi(row);
-      break;
-  }
-}
-
-/**
  * Creates a single context menu item button
- * @param {Object} item - The item descriptor (action, label, icon)
+ * @param {Object} item - The item descriptor (action, key, label, icon)
  * @returns {HTMLButtonElement} The created menu item
  */
 function createContextMenuItem(item) {
   const button = document.createElement("button");
+  button.type = "button";
   button.className = "context-menu-item";
+  button.setAttribute("role", "menuitem");
+  button.tabIndex = -1;
   button.dataset.action = item.action;
+  button.dataset.key = item.key;
 
   const img = document.createElement("img");
   img.src = item.icon;
+  img.alt = "";
   button.appendChild(img);
 
   const label = document.createElement("span");
   label.textContent = item.label;
   button.appendChild(label);
 
+  const kbd = document.createElement("kbd");
+  kbd.textContent = item.key.toUpperCase();
+  kbd.setAttribute("aria-hidden", "true");
+  button.appendChild(kbd);
+
   button.addEventListener("click", function (e) {
     e.stopPropagation();
     const row = contextMenuTargetRow;
-    hideContextMenu();
+    hideContextMenu(true);
     if (row) {
-      executeContextMenuAction(item.action, row);
+      ROW_SHORTCUTS.get(item.key)(row);
     }
   });
 
   return button;
+}
+
+/**
+ * Copies a row's DOI to the clipboard
+ * @param {HTMLTableRowElement} row - The row
+ */
+function copyRowDoi(row) {
+  const doi = row.dataset.doi;
+  if (!doi) {
+    updateStatus("No DOI available", 2000);
+    return;
+  }
+  writeToClipboard(doi)
+    .then(() => updateStatus(`Copied DOI ${doi} to the clipboard`, 2500))
+    .catch(handleBibtexError);
 }
 
 /**
@@ -1462,6 +1773,8 @@ function buildContextMenu() {
   const menu = document.createElement("div");
   menu.id = "context-menu";
   menu.className = "context-menu";
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", "Row actions");
   CONTEXT_MENU_ITEMS.forEach(function (item) {
     if (item.action !== "download" || downloadsSupported) {
       menu.appendChild(createContextMenuItem(item));
@@ -1513,47 +1826,158 @@ function positionContextMenu(menu, x, y) {
 }
 
 /**
- * Opens the context menu for a row at the cursor position
+ * Prepares the context menu for a row: selects the row (keeping a multiple
+ * selection it belongs to) and updates the items
+ * @param {HTMLTableRowElement} row - The target row
+ */
+function prepareContextMenu(row) {
+  if (!contextMenuEl) {
+    contextMenuEl = buildContextMenu();
+  }
+  contextMenuTargetRow = row;
+  const index = parseInt(row.dataset.index, 10);
+  if (!selectedRows.has(index)) {
+    selectRow(index);
+  }
+  updateContextMenuItemStates(row);
+}
+
+/**
+ * Opens the context menu for a row at the cursor position. A contextmenu
+ * event the keyboard fired (not the right mouse button) opens it at the row.
  * @param {MouseEvent} event - The contextmenu event
  * @param {HTMLTableRowElement} row - The row that was right-clicked
  */
 function showContextMenu(event, row) {
   event.preventDefault();
-  if (!contextMenuEl) {
-    contextMenuEl = buildContextMenu();
+  // Ctrl+click is a right-click on macOS
+  if (event.button !== 2 && !event.ctrlKey) {
+    openContextMenuAtRow(row);
+    return;
   }
-  contextMenuTargetRow = row;
-  selectRow(parseInt(row.dataset.index, 10));
-  updateContextMenuItemStates(row);
+  prepareContextMenu(row);
   positionContextMenu(contextMenuEl, event.clientX, event.clientY);
 }
 
 /**
- * Hides the context menu and clears its target row
+ * Opens the context menu below a row and focuses its first item, for
+ * Shift+F10 and the context-menu key
+ * @param {HTMLTableRowElement} row - The target row
  */
-function hideContextMenu() {
-  if (contextMenuEl) {
-    contextMenuEl.classList.remove("show");
-    contextMenuEl.style.visibility = "";
+function openContextMenuAtRow(row) {
+  prepareContextMenu(row);
+  const rect = row.getBoundingClientRect();
+  positionContextMenu(contextMenuEl, rect.left + 24, rect.bottom);
+  moveContextMenuFocus(1);
+}
+
+/**
+ * Checks whether the context menu is open
+ * @returns {boolean} True while the menu shows
+ */
+function isContextMenuOpen() {
+  return Boolean(contextMenuEl) && contextMenuEl.classList.contains("show");
+}
+
+/**
+ * Moves focus to the next or previous usable menu item, wrapping around
+ * @param {number} direction - 1 for next, -1 for previous
+ */
+function moveContextMenuFocus(direction) {
+  const items = Array.from(contextMenuEl.querySelectorAll(".context-menu-item"))
+    .filter((item) => !item.disabled && item.style.display !== "none");
+  if (items.length === 0) {
+    return;
+  }
+  const current = items.indexOf(document.activeElement);
+  const start = current === -1 && direction < 0 ? 0 : current;
+  const next = (start + direction + items.length) % items.length;
+  items[next].focus({ preventScroll: true });
+}
+
+/**
+ * Finds the action for a key pressed while the context menu is open
+ * @param {KeyboardEvent} event - The keyboard event
+ * @returns {function(): void|null} The action, or null to ignore the key
+ */
+function getContextMenuKeyAction(event) {
+  switch (event.key) {
+    case "Escape":
+    case "Tab":
+      return () => hideContextMenu(true);
+    case "ArrowDown":
+      return () => moveContextMenuFocus(1);
+    case "ArrowUp":
+      return () => moveContextMenuFocus(-1);
+    default:
+      return getContextMenuLetterAction(event);
+  }
+}
+
+/**
+ * Finds the menu item of a shortcut letter pressed while the menu is open
+ * @param {KeyboardEvent} event - The keyboard event
+ * @returns {function(): void|null} Clicks the item, or null when none matches
+ */
+function getContextMenuLetterAction(event) {
+  if (hasModifierKey(event)) {
+    return null;
+  }
+  const item = Array.from(contextMenuEl.querySelectorAll(".context-menu-item"))
+    .find((button) => button.dataset.key === event.key.toLowerCase());
+  if (!item || item.disabled || item.style.display === "none") {
+    return null;
+  }
+  return () => item.click();
+}
+
+/**
+ * While the context menu is open, the keys go to it: arrows move between
+ * items, Enter or the item's letter runs it, Escape and Tab close it
+ * @param {KeyboardEvent} event - The keyboard event
+ * @returns {boolean} True when the menu is open
+ */
+function handleContextMenuKeys(event) {
+  if (!isContextMenuOpen()) {
+    return false;
+  }
+  const action = getContextMenuKeyAction(event);
+  if (action) {
+    event.preventDefault();
+    action();
+  }
+  return true;
+}
+
+/**
+ * Hides the context menu and clears its target row
+ * @param {boolean} [restoreFocus=false] - Move focus back to the row
+ */
+function hideContextMenu(restoreFocus = false) {
+  if (!isContextMenuOpen()) {
+    return;
+  }
+  contextMenuEl.classList.remove("show");
+  contextMenuEl.style.visibility = "";
+  if (restoreFocus && contextMenuTargetRow) {
+    contextMenuTargetRow.focus({ preventScroll: true });
   }
   contextMenuTargetRow = null;
 }
 
-// Dismiss the context menu on scroll, window resize, or the Escape key.
-// Firefox fires "resize" in extension popups whenever it re-measures the
-// popup, even when the size stays the same (as it does right after the menu
-// opens), so only an actual change of the viewport size closes the menu.
+// Dismiss the context menu on scroll or window resize (Escape is handled
+// by handleContextMenuKeys). Firefox fires "resize" in extension popups
+// whenever it re-measures the popup, even when the size stays the same (as
+// it does right after the menu opens), so only an actual change of the
+// viewport size closes the menu.
 let lastViewportSize = window.innerWidth + "x" + window.innerHeight;
-window.addEventListener("scroll", hideContextMenu, true);
+window.addEventListener("scroll", function () {
+  hideContextMenu();
+}, true);
 window.addEventListener("resize", function () {
   const viewportSize = window.innerWidth + "x" + window.innerHeight;
   if (viewportSize !== lastViewportSize) {
     lastViewportSize = viewportSize;
-    hideContextMenu();
-  }
-});
-document.addEventListener("keydown", function (event) {
-  if (event.key === "Escape") {
     hideContextMenu();
   }
 });
@@ -1682,19 +2106,42 @@ function fetchAndProcessBibtex(url) {
  * @param {Error} err - The error that occurred
  */
 function handleBibtexError(err) {
+  console.error("BibTeX action failed: ", err);
+  updateStatus(describeBibtexError(err), 6000);
+}
+
+/**
+ * Explains a BibTeX fetch, processing or clipboard error, and what to do
+ * @param {Error} err - The error that occurred
+ * @returns {string} The status message
+ */
+function describeBibtexError(err) {
   if (err.name === "AbortError") {
-    console.error("Request timeout: Could not fetch BibTeX in time");
-    updateStatus("Error: BibTeX request timeout", 3000);
-  } else if (err.name === "HttpError") {
-    console.error("Could not fetch BibTeX: ", err.message);
-    updateStatus("Error: " + err.message, 6000);
-  } else if (err.message && err.message.indexOf("Invalid BibTeX") === 0) {
-    console.error("Could not process BibTeX: ", err);
-    updateStatus("Error: " + err.message, 3000);
-  } else {
-    console.error("Could not fetch BibTeX: ", err);
-    updateStatus("Error: Could not fetch BibTeX", 3000);
+    return "Error: dblp did not send the BibTeX in time. Try again in a moment.";
   }
+  if (err.name === "HttpError" || err.name === "ClipboardError") {
+    return "Error: " + err.message;
+  }
+  if (err.message && err.message.indexOf("Invalid BibTeX") === 0) {
+    return "Error: " + err.message;
+  }
+  return "Error: Could not get the BibTeX from dblp. Check your connection and try again.";
+}
+
+/**
+ * Writes text to the clipboard, naming a failure "ClipboardError"
+ * @param {string} text - The text to copy
+ * @returns {Promise<void>} Settles when the text is copied
+ */
+function writeToClipboard(text) {
+  return navigator.clipboard.writeText(text).catch(function (cause) {
+    console.error("Could not copy BibTeX to clipboard: ", cause);
+    const error = new Error(
+      "Could not copy to the clipboard. Click inside the popup and try again."
+    );
+    error.name = "ClipboardError";
+    throw error;
+  });
 }
 
 /**
@@ -1705,15 +2152,11 @@ function handleBibtexError(err) {
 window.copyBibtexToClipboard = function (url, button) {
   startButtonFeedback(button);
   fetchAndProcessBibtex(url)
-    .then(({ data }) =>
-      navigator.clipboard.writeText(data).then(
-        () => finishButtonFeedback(button, true),
-        (err) => {
-          console.error("Could not copy BibTeX to clipboard: ", err);
-          updateStatus("Error: Could not copy BibTeX to the clipboard", 3000);
-          finishButtonFeedback(button, false);
-        }
-      )
+    .then(({ data, citationKey }) =>
+      writeToClipboard(data).then(() => {
+        finishButtonFeedback(button, true);
+        updateStatus(`Copied ${citationKey || "BibTeX"} to the clipboard`, 2500);
+      })
     )
     .catch((err) => {
       finishButtonFeedback(button, false);
@@ -1768,7 +2211,12 @@ window.downloadBibtex = function (url, button) {
     .then(({ data, citationKey }) => {
       const filename = buildBibtexFilename(citationKey);
       const blob = new Blob([data], { type: "application/x-bibtex" });
-      return downloadViaApi(URL.createObjectURL(blob), filename);
+      return downloadViaApi(URL.createObjectURL(blob), filename).then((saved) => {
+        if (saved) {
+          updateStatus(`Downloaded ${filename}`, 2500);
+        }
+        return saved;
+      });
     })
     .then((saved) => finishButtonFeedback(button, saved))
     .catch((err) => {
@@ -1792,14 +2240,34 @@ let zoteroSaveInFlight = false;
  * @returns {string} The hint text
  */
 function buildKeyboardHint() {
-  const downloadPart = downloadsSupported ? "D to download, " : "";
-  const zoteroPart = zoteroEnabled ? "Z to save to Zotero, " : "";
+  const downloadPart = downloadsSupported ? "D download · " : "";
+  const zoteroPart = zoteroEnabled ? "Z Zotero · " : "";
   return (
-    "Tip: Use ↑↓ to navigate, C to copy BibTeX, " +
+    "↑↓ select · Shift+↑↓ select more · C copy BibTeX · " +
     downloadPart +
     zoteroPart +
-    "B for DBLP, O for DOI — or right-click a row for actions"
+    "B dblp · O open DOI · I copy DOI · Right-click or Shift+F10: menu"
   );
+}
+
+
+/**
+ * Creates the keyboard tip above the results. It starts open until the
+ * shortcuts have been used a few times, then collapsed to one line.
+ * @returns {HTMLDetailsElement} The tip
+ */
+function createKeyboardHint() {
+  const hint = document.createElement("details");
+  hint.id = "keyboard-hint";
+  hint.open = shortcutUses < HINT_COLLAPSE_AFTER_USES;
+  const summary = document.createElement("summary");
+  summary.textContent = "Keyboard shortcuts";
+  const text = document.createElement("span");
+  text.className = "hint-text";
+  text.textContent = buildKeyboardHint();
+  hint.appendChild(summary);
+  hint.appendChild(text);
+  return hint;
 }
 
 /**
@@ -1819,9 +2287,9 @@ function refreshZoteroButtonVisibility() {
       document.querySelectorAll(".saveZoteroButton").forEach((button) => {
         button.style.display = zoteroEnabled ? "" : "none";
       });
-      const hint = document.getElementById("keyboard-hint");
-      if (hint) {
-        hint.textContent = buildKeyboardHint();
+      const hintText = document.querySelector("#keyboard-hint .hint-text");
+      if (hintText) {
+        hintText.textContent = buildKeyboardHint();
       }
     }
   );
@@ -1958,22 +2426,19 @@ window.saveBibtexToZotero = function (url, button) {
 // =====================================
 
 /**
- * Updates pagination controls based on current results state
+ * Updates the pagination controls below the results. A single page needs
+ * none.
  * @param {number} totalHits - Total number of matching publications
  * @param {number} sentHits - Number of publications in current response
  * @param {number} currentOffset - Current pagination offset
  * @param {number} [excludedCount=0] - Excluded entries (e.g. CoRR abs) in the current page
  */
 function updatePaginationControls(totalHits, sentHits, currentOffset, excludedCount = 0) {
-  const paginationTop = document.getElementById("pagination");
-  const paginationBottom = document.getElementById("pagination-bottom");
+  const pagination = document.getElementById("pagination-bottom");
+  if (!pagination) return;
 
-  if (!paginationTop || !paginationBottom) return;
-
-  // Clear pagination if no results
   if (totalHits === 0) {
-    paginationTop.textContent = "";
-    paginationBottom.textContent = "";
+    pagination.textContent = "";
     return;
   }
 
@@ -1986,41 +2451,44 @@ function updatePaginationControls(totalHits, sentHits, currentOffset, excludedCo
     },
     function (items) {
       const maxResults = Math.min(Math.max(items.options.maxResults, 1), 1000);
-      const currentPage = Math.floor(currentOffset / maxResults) + 1;
       const totalPages = Math.ceil(totalHits / maxResults);
-      const hasNextPage = currentOffset + sentHits < totalHits;
-      const hasPrevPage = currentOffset > 0;
-      // Results shown on the current page (fetched minus CoRR abs entries filtered out)
-      const resultsCount = Math.max(0, sentHits - excludedCount);
-
-      // Build pagination controls using safe DOM methods
-      const paginationControlsTop = createPaginationControls(
-        hasPrevPage,
-        hasNextPage,
-        currentPage,
-        totalPages,
-        resultsCount,
-        excludedCount
+      pagination.textContent = "";
+      if (totalPages <= 1) {
+        return;
+      }
+      pagination.appendChild(
+        createPaginationControls(
+          currentOffset > 0,
+          currentOffset + sentHits < totalHits,
+          Math.floor(currentOffset / maxResults) + 1,
+          totalPages,
+          // Results shown on this page (fetched minus hidden arXiv preprints)
+          Math.max(0, sentHits - excludedCount)
+        )
       );
-      const paginationControlsBottom = createPaginationControls(
-        hasPrevPage,
-        hasNextPage,
-        currentPage,
-        totalPages,
-        resultsCount,
-        excludedCount
-      );
-
-      // Clear and update both pagination areas
-      paginationTop.textContent = "";
-      paginationBottom.textContent = "";
-      paginationTop.appendChild(paginationControlsTop);
-      paginationBottom.appendChild(paginationControlsBottom);
-
-      // Add event listeners for pagination buttons
       addPaginationEventListeners(currentOffset, maxResults);
     }
   );
+}
+
+/**
+ * Creates one pagination button
+ * @param {string} text - Button text
+ * @param {string} className - Class that wires the click, when enabled
+ * @param {boolean} enabled - Whether the page exists
+ * @returns {HTMLButtonElement} The button
+ */
+function createPaginationButton(text, className, enabled) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "pagination-button";
+  button.textContent = text;
+  if (enabled) {
+    button.classList.add(className);
+  } else {
+    button.disabled = true;
+  }
+  return button;
 }
 
 /**
@@ -2029,8 +2497,7 @@ function updatePaginationControls(totalHits, sentHits, currentOffset, excludedCo
  * @param {boolean} hasNextPage - Whether next page is available
  * @param {number} currentPage - Current page number (1-indexed)
  * @param {number} totalPages - Total number of pages
- * @param {number} resultsCount - Number of results shown on the current page (sent hits minus excluded entries)
- * @param {number} [excludedCount=0] - Excluded entries (e.g. CoRR abs) on the current page
+ * @param {number} resultsCount - Number of results shown on the current page
  * @returns {HTMLDivElement} Container element with pagination controls
  */
 function createPaginationControls(
@@ -2038,40 +2505,21 @@ function createPaginationControls(
   hasNextPage,
   currentPage,
   totalPages,
-  resultsCount,
-  excludedCount = 0
+  resultsCount
 ) {
-  const container = document.createElement("div");
+  const container = document.createElement("nav");
   container.className = "pagination-controls";
+  container.setAttribute("aria-label", "Result pages");
 
-  // Previous button
-  const prevButton = document.createElement("button");
-  prevButton.className = "pagination-button";
-  prevButton.textContent = "← Prev";
-  if (hasPrevPage) {
-    prevButton.classList.add("prevPageButton");
-  } else {
-    prevButton.disabled = true;
-  }
-  container.appendChild(prevButton);
+  container.appendChild(createPaginationButton("← Prev", "prevPageButton", hasPrevPage));
 
-  // Page info
   const pageInfo = document.createElement("span");
   pageInfo.className = "pagination-info";
-  pageInfo.textContent = `Page ${currentPage} of ${totalPages} (${resultsCount} results)`;
-  pageInfo.title = `${excludedCount} CoRR abs entries ignored`;
+  pageInfo.textContent = `Page ${currentPage} of ${totalPages}`;
+  pageInfo.title = `${resultsCount} results on this page`;
   container.appendChild(pageInfo);
 
-  // Next button
-  const nextButton = document.createElement("button");
-  nextButton.className = "pagination-button";
-  nextButton.textContent = "Next →";
-  if (hasNextPage) {
-    nextButton.classList.add("nextPageButton");
-  } else {
-    nextButton.disabled = true;
-  }
-  container.appendChild(nextButton);
+  container.appendChild(createPaginationButton("Next →", "nextPageButton", hasNextPage));
 
   return container;
 }
@@ -2084,7 +2532,7 @@ function createPaginationControls(
 function addPaginationEventListeners(currentOffset, maxResults) {
   const query = toDblpQuery(submittedTitle);
 
-  // Previous page buttons (both top and bottom)
+  // Previous page button
   document.querySelectorAll(".prevPageButton").forEach((button) => {
     button.addEventListener("click", function () {
       window.scrollTo(0, 0);
@@ -2099,7 +2547,7 @@ function addPaginationEventListeners(currentOffset, maxResults) {
     });
   });
 
-  // Next page buttons (both top and bottom)
+  // Next page button
   document.querySelectorAll(".nextPageButton").forEach((button) => {
     button.addEventListener("click", function () {
       window.scrollTo(0, 0);

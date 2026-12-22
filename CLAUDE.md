@@ -40,6 +40,7 @@ The model returns each search's result (it keeps no per-search state), `view.js`
 **Storage Keys**:
 - `options` - User preferences (maxResults, keyRenaming, field removal, zoteroEnabled settings)
 - `search` - Persisted search state (query, results, pagination)
+- `shortcutUses` - How many row shortcuts were used (counted up to 5); after that the popup's keyboard tip starts collapsed
 
 ## Browser Differences
 
