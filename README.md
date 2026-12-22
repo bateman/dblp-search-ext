@@ -64,7 +64,7 @@ A simple cross-browser extension to ease the process of searching publications o
 - **Results Count**: The extension shows the number of search results found. The extension automatically filters out useless CoRR Abs entries.
 - **Pagination**: Navigate through search results using Previous/Next buttons. Page info shows the current page, total pages, and result count. Pagination state persists across browser sessions.
 - **Save Search State**: The content of the input text field and results are saved in the local storage. This allows you to leave the page and come back later without losing your search results.
-- **Configurable Popup Width**: Set the default popup width (500-800 px) in Options; narrower widths automatically hide some table columns.
+- **Configurable Popup Width**: Set the default popup width (560-800 px) in Options; narrower widths automatically hide some table columns.
 - **Configurable Result Limit**: Set the maximum number of results per query in Options (default 30, capped at 1000).
 - **API**: Versions 2+ are faster and more reliable as they rely on the official DBLP.org API to execute the queries.
 - **Remove duplicates**: Useless, duplicated CoRR abs entries are filtered out.

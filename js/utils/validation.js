@@ -31,6 +31,10 @@ export function validateMaxResults(input) {
   return { valid, value: valid ? value : 30 };
 }
 
+// Popup width range; the minimum matches body { min-width } in css/popup.css
+export const POPUP_WIDTH_MIN = 560;
+export const POPUP_WIDTH_MAX = 800;
+
 /**
  * Validates the popup width input value
  * @param {string} input - The input value to validate
@@ -38,8 +42,23 @@ export function validateMaxResults(input) {
  */
 export function validatePopupWidth(input) {
   const value = parseInt(input, 10);
-  const valid = !isNaN(value) && value >= 500 && value <= 800;
-  return { valid, value: valid ? value : 800 };
+  const valid = !isNaN(value) && value >= POPUP_WIDTH_MIN && value <= POPUP_WIDTH_MAX;
+  return { valid, value: valid ? value : POPUP_WIDTH_MAX };
+}
+
+/**
+ * Brings a stored popup width into the allowed range. Widths saved before the
+ * minimum rose to 560 (the popup's CSS min-width) become 560, the width the
+ * popup already rendered them at.
+ * @param {*} stored - The stored width
+ * @returns {number} A width between POPUP_WIDTH_MIN and POPUP_WIDTH_MAX
+ */
+export function clampPopupWidth(stored) {
+  const value = parseInt(stored, 10);
+  if (isNaN(value)) {
+    return POPUP_WIDTH_MAX;
+  }
+  return Math.min(Math.max(value, POPUP_WIDTH_MIN), POPUP_WIDTH_MAX);
 }
 
 /**

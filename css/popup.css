@@ -109,6 +109,14 @@ button.action-done {
     color: #b91a2d; /* same red as #count.error */
 }
 
+/* Inline action in a status message, e.g. Undo after Clear */
+#status .status-action {
+    font: inherit;
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
 img {
     width: 16px;
     height: 16px;

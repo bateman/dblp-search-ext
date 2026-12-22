@@ -177,6 +177,13 @@ input[type="checkbox"] {
     border: 1px solid #ddd;
 }
 
+/* Empty key pattern: the preview explains what happens instead */
+.preview-text.error {
+    font-family: inherit;
+    color: #b91a2d;
+    border-color: #e3a5ad;
+}
+
 .format-options {
     margin: 12px 0 0;
     margin-left: 20px;
@@ -195,6 +202,11 @@ button {
 
 button:hover {
     background-color: #0a4da5;
+}
+
+button:disabled {
+    background-color: #9aa5b1;
+    cursor: not-allowed;
 }
 #status.error {
     color: #b91a2d; /* same red as the popup's error status */

@@ -5,7 +5,11 @@
  */
 
 import { updateStatus } from "./commons.js";
-import { validateMaxResults, validatePopupWidth } from "../utils/validation.js";
+import {
+  validateMaxResults,
+  validatePopupWidth,
+  clampPopupWidth,
+} from "../utils/validation.js";
 import { resolveCitationKeyFields } from "../utils/bibtex.js";
 import {
   isValidZoteroTargetId,
@@ -112,6 +116,11 @@ document.addEventListener("DOMContentLoaded", function () {
   const renamingCheckbox = document.getElementById("renamingCheckbox");
   renamingCheckbox.addEventListener("change", toggleDragDropVisibility);
 
+  // The destination controls only apply while saving to Zotero is enabled
+  document
+    .getElementById("zoteroEnabled")
+    .addEventListener("change", toggleZoteroControls);
+
   // Update preview when formatting options change
   document.getElementById("authorCapitalize").addEventListener("change", updatePreview);
   document.getElementById("venueUppercase").addEventListener("change", updatePreview);
@@ -119,6 +128,15 @@ document.addEventListener("DOMContentLoaded", function () {
   initDragAndDrop();
   restoreOptions();
 });
+
+/**
+ * Enables the Zotero destination controls only while saving to Zotero is on
+ */
+function toggleZoteroControls() {
+  const disabled = !document.getElementById("zoteroEnabled").checked;
+  document.getElementById("zoteroTarget").disabled = disabled;
+  document.getElementById("zoteroLoadTargets").disabled = disabled;
+}
 
 // =====================================
 // Drag & Drop Functions
@@ -505,8 +523,10 @@ function updatePreview() {
   const fields = getSelectedFields();
   const preview = document.getElementById("citationKeyPreview");
 
+  preview.classList.toggle("error", fields.length === 0);
   if (fields.length === 0) {
-    preview.textContent = "(select fields)";
+    preview.textContent =
+      "Drop at least one field above. Until then, keys keep the last saved pattern.";
     return;
   }
 
@@ -663,7 +683,6 @@ function readZoteroTargetSelection() {
  * Saves all user options to browser storage
  */
 function saveOptions() {
-  const maxResultsInput = document.getElementById("maxResults").value;
   const keyRenaming = document.getElementById("renamingCheckbox").checked;
   const citationKeyFields = getSelectedFields();
   const authorCapitalize = document.getElementById("authorCapitalize").checked;
@@ -674,38 +693,29 @@ function saveOptions() {
   const removeUrl = document.getElementById("removeUrl").checked;
   const zoteroEnabled = document.getElementById("zoteroEnabled").checked;
   const zoteroTargetSelection = readZoteroTargetSelection();
-  const popupWidthInput = document.getElementById("popupWidth").value;
 
-  // Validate maxResults input
-  const maxResultsValidation = validateMaxResults(maxResultsInput);
-  if (!maxResultsValidation.valid) {
-    updateStatus("Error: Max results must be between 1 and 1000", 3000);
-    document.getElementById("maxResults").value = maxResultsValidation.value;
-    return;
-  }
-  const maxResults = maxResultsValidation.value;
+  // An invalid value keeps the saved one, so it never stops the other
+  // options from saving
+  browser.storage.local.get({ options: {} }, function (items) {
+    const stored = items.options;
+    const errors = [];
+    const maxResults = keepValidNumber(
+      "maxResults", validateMaxResults, stored.maxResults,
+      "Max results must be between 1 and 1000", errors
+    );
+    const popupWidth = keepValidNumber(
+      "popupWidth", validatePopupWidth, clampPopupWidth(stored.popupWidth),
+      "Popup width must be between 560 and 800", errors
+    );
+    // An empty key pattern keeps the saved one; the preview says so
+    const keptKeyFields = citationKeyFields.length > 0
+      ? citationKeyFields
+      : resolveCitationKeyFields(stored);
 
-  // Validate popupWidth input
-  const popupWidthValidation = validatePopupWidth(popupWidthInput);
-  if (!popupWidthValidation.valid) {
-    updateStatus("Error: Popup width must be between 500 and 800", 3000);
-    document.getElementById("popupWidth").value = popupWidthValidation.value;
-    return;
-  }
-  const popupWidth = popupWidthValidation.value;
-
-  // Validate citation key fields
-  if (keyRenaming && citationKeyFields.length === 0) {
-    updateStatus("Error: Please select at least one field for citation key", 3000);
-    return;
-  }
-
-  browser.storage.local.set(
-    {
-      options: {
-        maxResults: maxResults,
-        keyRenaming: keyRenaming,
-        citationKeyFields: citationKeyFields,
+    storeOptions({
+      maxResults: maxResults,
+      keyRenaming: keyRenaming,
+      citationKeyFields: keptKeyFields,
         authorCapitalize: authorCapitalize,
         venueUppercase: venueUppercase,
         removeTimestampBiburlBibsource: removeTimestampBiburlBibsource,
@@ -713,14 +723,47 @@ function saveOptions() {
         zoteroEnabled: zoteroEnabled,
         zoteroTarget: zoteroTargetSelection.target,
         zoteroTargetName: zoteroTargetSelection.targetName,
-        popupWidth: popupWidth,
-      },
-    },
-    function () {
-      // Update status to let user know options were saved.
+      popupWidth: popupWidth,
+    }, errors);
+  });
+}
+
+/**
+ * Reads a numeric option from its input. When the input is invalid, records
+ * the error, puts the saved value back in the input and returns it.
+ * @param {string} id - ID of the input element
+ * @param {function(*): {valid: boolean, value: number}} validate - Validator
+ * @param {*} storedValue - The value currently saved
+ * @param {string} message - Error shown when the input is invalid
+ * @param {string[]} errors - Collects the error messages
+ * @returns {number} The value to save
+ */
+function keepValidNumber(id, validate, storedValue, message, errors) {
+  const input = document.getElementById(id);
+  const fresh = validate(input.value);
+  if (fresh.valid) {
+    return fresh.value;
+  }
+  errors.push(message);
+  // The validator falls back to the default when nothing valid is saved
+  const kept = validate(storedValue).value;
+  input.value = kept;
+  return kept;
+}
+
+/**
+ * Saves the options and reports the first error, if any, else success
+ * @param {Object} options - The options to store
+ * @param {string[]} errors - Errors found while reading the inputs
+ */
+function storeOptions(options, errors) {
+  browser.storage.local.set({ options: options }, function () {
+    if (errors.length > 0) {
+      updateStatus("Error: " + errors[0], 5000);
+    } else {
       updateStatus("Options saved successfully", 2000);
     }
-  );
+  });
 }
 
 /**
@@ -763,10 +806,11 @@ function restoreOptions() {
         items.options.zoteroTargetName
       );
       document.getElementById("popupWidth").value =
-        items.options.popupWidth || 800;
+        clampPopupWidth(items.options.popupWidth);
 
       // Show/hide drag & drop based on checkbox state
       toggleDragDropVisibility();
+      toggleZoteroControls();
 
       setSelectedFields(resolveCitationKeyFields(items.options));
     }

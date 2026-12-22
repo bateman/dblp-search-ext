@@ -5,7 +5,7 @@
  */
 
 import { updateStatus, clearStatus } from "./commons.js";
-import { isValidURL, parseSearchWithDefaults } from "../utils/validation.js";
+import { isValidURL, parseSearchWithDefaults, clampPopupWidth } from "../utils/validation.js";
 import { processBibtexData, buildBibtexFilename } from "../utils/bibtex.js";
 import {
   isValidZoteroTargetId,
@@ -65,6 +65,13 @@ let keepFilterDropdownOpen = false;
 // dropped, so a slow earlier search cannot overwrite a newer one.
 let latestSearchId = 0;
 
+// The query of the results on screen, as submitted. Paging uses it rather than
+// the search box, which may have been edited or refilled since.
+let submittedTitle = "";
+
+// How long (ms) the "Results cleared" status offers to undo the clear
+const UNDO_CLEAR_MS = 6000;
+
 // =====================================
 // Event Listeners
 // =====================================
@@ -122,15 +129,13 @@ document.addEventListener("DOMContentLoaded", function () {
   document
     .getElementById("searchButton")
     .addEventListener("click", function () {
-      const q = queryInputField.value.trim().replace(/\s/g, "+");
-      requestSearchDblp(q);
+      submitSearch(queryInputField);
     });
 
   // Search DBLP when the user presses the Enter key
   queryInputField.addEventListener("keydown", function (event) {
     if (event.key === "Enter") {
-      const q = queryInputField.value.trim().replace(/\s/g, "+");
-      requestSearchDblp(q);
+      submitSearch(queryInputField);
     }
   });
 
@@ -141,19 +146,24 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Clear the results when the clear button is clicked
   document.getElementById("clearButton").addEventListener("click", function () {
-    browser.storage.local.set({
-      search: {
-        paperTitle: "",
-        status: "",
-        totalHits: 0,
-        sentHits: 0,
-        excludedCount: 0,
-        publications: [],
-        currentOffset: 0,
-      },
+    // Read the results being cleared first, so the clear can be undone
+    browser.storage.local.get({ search: null }, function (items) {
+      browser.storage.local.set({
+        search: {
+          paperTitle: "",
+          status: "",
+          totalHits: 0,
+          sentHits: 0,
+          excludedCount: 0,
+          publications: [],
+          currentOffset: 0,
+        },
+      });
+      offerUndoClear(items.search);
     });
     // Drop the reply of a search still in flight, so it can't refill the table
     latestSearchId++;
+    submittedTitle = "";
     requestClearResults(true);
   });
 
@@ -167,7 +177,9 @@ document.addEventListener("DOMContentLoaded", function () {
  */
 function shouldIgnoreShortcuts() {
   const activeTag = document.activeElement ? document.activeElement.tagName : "";
-  return activeTag === "SELECT" || activeTag === "INPUT" || activeTag === "BUTTON";
+  // Buttons are left out: after a click the button keeps focus, and the
+  // arrow and letter shortcuts must keep working on the selected row
+  return activeTag === "SELECT" || activeTag === "INPUT";
 }
 
 /**
@@ -367,7 +379,7 @@ function displaySearchResult(message) {
   buildAndDisplayTable(publications);
   updatePaginationControls(totalHits, sentHits, currentOffset, excludedCount);
   saveResultsToStorage(
-    document.getElementById("paperTitle").value,
+    submittedTitle,
     responseStatus,
     totalHits,
     sentHits,
@@ -375,6 +387,50 @@ function displaySearchResult(message) {
     publications,
     currentOffset
   );
+}
+
+/**
+ * Searches dblp for the text of the search box. An empty box sends nothing.
+ * @param {HTMLInputElement} queryInputField - The search box
+ */
+function submitSearch(queryInputField) {
+  const title = queryInputField.value.trim();
+  if (!title) {
+    queryInputField.focus();
+    return;
+  }
+  submittedTitle = title;
+  requestSearchDblp(toDblpQuery(title));
+}
+
+/**
+ * Turns search text into the query sent to dblp
+ * @param {string} title - The search text
+ * @returns {string} The query, with whitespace as "+"
+ */
+function toDblpQuery(title) {
+  return title.trim().replace(/\s/g, "+");
+}
+
+/**
+ * Shows "Results cleared" with an Undo button that puts the cleared results
+ * back. Nothing is offered when there were no results.
+ * @param {Object|null} previous - The stored search that was cleared
+ */
+function offerUndoClear(previous) {
+  if (!previous || !Array.isArray(previous.publications) || previous.publications.length === 0) {
+    return;
+  }
+  updateStatus("Results cleared.", UNDO_CLEAR_MS);
+  const undo = document.createElement("button");
+  undo.type = "button";
+  undo.className = "status-action";
+  undo.textContent = "Undo";
+  undo.addEventListener("click", function () {
+    clearStatus();
+    browser.storage.local.set({ search: previous }, restoreResultsFromStorage);
+  });
+  document.getElementById("status").appendChild(undo);
 }
 
 /**
@@ -1050,6 +1106,7 @@ function restoreResultsFromStorage() {
       if (searchData.publications.length === 0) {
         return;
       }
+      submittedTitle = searchData.paperTitle;
 
       updatePublicationsCount(
         searchData.status,
@@ -1126,11 +1183,7 @@ function restorePopupWidth() {
       },
     },
     function (items) {
-      const width = Math.min(
-        Math.max(items.options.popupWidth || 800, 500),
-        800
-      );
-      document.body.style.width = width + "px";
+      document.body.style.width = clampPopupWidth(items.options.popupWidth) + "px";
     }
   );
 }
@@ -2029,8 +2082,7 @@ function createPaginationControls(
  * @param {number} maxResults - Number of results per page
  */
 function addPaginationEventListeners(currentOffset, maxResults) {
-  const queryInputField = document.getElementById("paperTitle");
-  const query = queryInputField.value.trim().replace(/\s/g, "+");
+  const query = toDblpQuery(submittedTitle);
 
   // Previous page buttons (both top and bottom)
   document.querySelectorAll(".prevPageButton").forEach((button) => {

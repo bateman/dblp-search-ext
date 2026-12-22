@@ -3,6 +3,7 @@ import {
   isValidURL,
   validateMaxResults,
   validatePopupWidth,
+  clampPopupWidth,
   getNumericValue,
   parseSearchWithDefaults,
 } from "../../js/utils/validation.js";
@@ -92,14 +93,15 @@ describe("validateMaxResults", () => {
 });
 
 describe("validatePopupWidth", () => {
-  it("accepts valid values within range (500-800)", () => {
-    expect(validatePopupWidth("500")).toEqual({ valid: true, value: 500 });
+  it("accepts valid values within range (560-800)", () => {
+    expect(validatePopupWidth("560")).toEqual({ valid: true, value: 560 });
     expect(validatePopupWidth("650")).toEqual({ valid: true, value: 650 });
     expect(validatePopupWidth("800")).toEqual({ valid: true, value: 800 });
   });
 
   it("rejects values below minimum", () => {
-    expect(validatePopupWidth("499")).toEqual({ valid: false, value: 800 });
+    expect(validatePopupWidth("559")).toEqual({ valid: false, value: 800 });
+    expect(validatePopupWidth("500")).toEqual({ valid: false, value: 800 });
     expect(validatePopupWidth("0")).toEqual({ valid: false, value: 800 });
   });
 
@@ -205,5 +207,20 @@ describe("parseSearchWithDefaults", () => {
     expect(result.totalHits).toBe(0);
     expect(result.sentHits).toBe(0);
     expect(result.excludedCount).toBe(0);
+  });
+});
+
+describe("clampPopupWidth", () => {
+  it("raises widths saved below the minimum to 560", () => {
+    expect(clampPopupWidth(500)).toBe(560);
+  });
+
+  it("keeps widths in range and caps the rest at 800", () => {
+    expect(clampPopupWidth(650)).toBe(650);
+    expect(clampPopupWidth(1200)).toBe(800);
+  });
+
+  it("falls back to 800 when nothing usable is stored", () => {
+    expect(clampPopupWidth(undefined)).toBe(800);
   });
 });
