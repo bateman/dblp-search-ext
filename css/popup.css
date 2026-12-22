@@ -1,16 +1,67 @@
+html {
+    /* Rows scrolled into view by the arrow keys stay clear of the sticky toolbar */
+    scroll-padding-top: 84px;
+}
+
 body {
-    font-family: Arial, Helvetica, sans-serif;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
     font-size: 12px;
     color: #333;
     min-width: 560px;
     max-width: 800px;
     box-sizing: border-box;
-    padding: 0 10px 0 5px;
+    padding: 0 10px 8px 5px;
+    margin-top: 0;
 }
 
 div {
     display: flex;
     align-items: center;
+}
+
+/* The flex rule above would otherwise override the hidden attribute */
+[hidden] {
+    display: none !important;
+}
+
+/* Search box, status and count stay visible while the results scroll */
+.toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: block;
+    background: #fff;
+    padding-top: 8px;
+}
+
+.search-row {
+    gap: 0;
+}
+
+/* The four toolbar icons come from different files: draw them all in the
+   same dark grey */
+.search-row button img {
+    filter: brightness(0);
+    opacity: 0.8;
+}
+
+.link-button {
+    margin: 0;
+    color: #0a4da5;
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+#empty-state {
+    display: block;
+    padding: 16px 4px;
+    color: #555;
+    line-height: 1.5;
+}
+
+#empty-state p {
+    margin: 0 0 6px;
 }
 
 .actions {
@@ -100,13 +151,25 @@ button.action-done {
     }
 }
 
+/* Reserved height: a message appearing does not push the results down */
 #status {
     color: #0a4da5;
     font-weight: bold;
+    min-height: 20px;
+    margin-top: 4px;
 }
 
 #status.error {
     color: #b91a2d; /* same red as #count.error */
+}
+
+/* Inline action in a status message, e.g. Undo after Clear */
+#status .status-action {
+    margin-left: 6px;
+    font: inherit;
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
 }
 
 img {
@@ -128,34 +191,47 @@ img {
 
 #keyboard-hint {
     display: block;
-    font-size: 10px;
-    color: #888;
+    font-size: 11px;
+    color: #595959;
     text-align: center;
     padding: 2px 0;
     margin-top: 2px;
     margin-bottom: 4px;
 }
 
+#keyboard-hint summary {
+    cursor: pointer;
+    width: fit-content;
+    margin: 0 auto;
+}
+
+#keyboard-hint[open] summary {
+    display: none;
+}
+
 #count {
-    font-weight: bold; 
-    color: #2e7fca; /* this is for the info message in the count div */
+    color: #333;
+    min-height: 16px;
+    padding-bottom: 4px;
 }
 
 #count.error {
     color: #b91a2d; /* this is for the error message in the count div */
 }
 
+/* Full width, so the table lines up with the keyboard tip above it */
 #results table {
+    width: 100%;
     border-bottom: 1px solid #0a4da5;
 }
 
 #results thead tr {
-    background-color: #2e7fca;
+    background-color: #1a5a9e;
     color: #fdd700;
 }
 
 #results thead th {
-    padding: 10px;
+    padding: 6px 8px;
     border-top: 1px solid #0a4da5;
     border-bottom: 1px solid #0a4da5;
 }
@@ -188,6 +264,20 @@ img {
    computed from the title height, lines up exactly */
 #results tbody td:nth-child(2) a,
 .authors-cell {
+    line-height: 1.4;
+}
+
+#results tbody td:nth-child(2) a {
+    font-size: 13px;
+    font-weight: 500;
+}
+
+/* First author and venue under the title, shown once their columns are
+   hidden at narrow widths */
+.title-meta {
+    display: none;
+    color: #595959;
+    font-size: 11px;
     line-height: 1.4;
 }
 
@@ -230,7 +320,12 @@ img {
 #results thead th:nth-child(6),
 #results tbody td:nth-child(6) {
     width: 35px;
+    max-width: 70px;
     padding: 8px 4px;
+}
+
+.no-doi {
+    color: #767676;
 }
 
 #results thead th:nth-child(6) {
@@ -264,7 +359,11 @@ img {
 
 #results tbody tr.selected {
     background-color: #d4e8fc;
-    outline: 2px solid #2e7fca;
+}
+
+/* The row with keyboard focus; other selected rows only get the fill */
+#results tbody tr:focus {
+    outline: 2px solid #1a5a9e;
     outline-offset: -2px;
 }
 
@@ -326,26 +425,7 @@ td>img.data {
     background: #885522;
 }
 
-div.footer-gh {
-    font-size: 8px;
-    position: relative;
-    top: 10px;
-    bottom: 1px;
-    opacity: 0.5;
-    margin-left: 2px;
-}
-
-a.footer-gh {
-    padding-bottom: 2px;
-}
-
-img.footer-gh {
-    width: 8px;
-    height: 8px;
-}
-
 /* Pagination controls */
-#pagination,
 #pagination-bottom {
     margin: 10px 0;
     display: flex;
@@ -359,8 +439,8 @@ img.footer-gh {
 }
 
 .pagination-button {
-    padding: 8px 16px;
-    background-color: #2e7fca;
+    padding: 6px 14px;
+    background-color: #1f6bb5;
     color: white;
     border: 1px solid #0a4da5;
     border-radius: 4px;
@@ -371,16 +451,18 @@ img.footer-gh {
 }
 
 .pagination-button:hover:not(:disabled) {
-    background-color: #2e7fca;
+    background-color: #0a4da5;
     border: 1px solid #0a4da5;
     color: #fdd700;
 }
 
+/* Unavailable page buttons stay in place but fade back */
 .pagination-button:disabled {
-    background-color: #ccc;
-    color: #666;
+    background-color: transparent;
+    color: #767676;
     cursor: not-allowed;
-    border: 1px solid #999;
+    border: 1px solid #ddd;
+    font-weight: normal;
 }
 
 .pagination-info {
@@ -409,17 +491,34 @@ img.footer-gh {
     #results tbody td:nth-child(5) {
         display: none;
     }
+
+    .title-meta {
+        display: block;
+    }
 }
 
-/* Sortable column headers */
+/* Sortable column headers: the button fills the header cell */
 .sortable-header {
-    cursor: pointer;
-    user-select: none;
+    padding: 0 !important;
     white-space: nowrap;
 }
 
-.sortable-header:hover {
-    background-color: #256ba3;
+.sort-btn {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 6px 8px;
+    color: inherit;
+    font: inherit;
+    font-weight: bold;
+    text-align: inherit;
+    user-select: none;
+}
+
+.sort-btn:hover,
+.sort-btn:focus-visible {
+    background-color: #0a4da5;
+    border-color: transparent;
 }
 
 .sort-indicator {
@@ -428,7 +527,7 @@ img.footer-gh {
     opacity: 0.7;
 }
 
-.sortable-header:hover .sort-indicator {
+.sort-btn:hover .sort-indicator {
     opacity: 1;
 }
 
@@ -444,9 +543,11 @@ img.footer-gh {
     display: inline-block;
 }
 
-.filter-btn {
+/* Transparent border at rest, so hover does not shift the layout */
+.filter-btn,
+.filter-btn:hover {
     background: transparent;
-    border: none;
+    border: 1px solid transparent;
     color: #fdd700;
     cursor: pointer;
     font-size: 10px;
@@ -486,10 +587,11 @@ img.footer-gh {
     display: flex !important;
     align-items: center;
     justify-content: flex-start;
-    gap: 3px;
-    padding: 3px 4px;
+    gap: 5px;
+    padding: 4px 8px;
     cursor: pointer;
-    font-size: 10px;
+    font-size: 12px;
+    font-weight: normal;
     color: #333;
     white-space: nowrap;
     width: fit-content;
@@ -500,17 +602,29 @@ img.footer-gh {
 }
 
 .filter-dropdown-item input[type="checkbox"] {
-    width: 10px;
-    height: 10px;
-    min-width: 10px;
+    width: 13px;
+    height: 13px;
+    min-width: 13px;
     margin: 0;
     cursor: pointer;
     flex: 0 0 auto;
 }
 
+.filter-count {
+    color: #767676;
+}
+
+.filter-show-all {
+    display: block;
+    margin: 2px 8px 4px;
+    color: #0a4da5;
+    font-size: 12px;
+    text-decoration: underline;
+}
+
 .filter-color-box {
-    width: 8px;
-    height: 8px;
+    width: 10px;
+    height: 10px;
     border-radius: 2px;
     display: inline-block;
     flex-shrink: 0;
@@ -557,10 +671,23 @@ td.no-results-message,
     white-space: nowrap;
 }
 
-.context-menu-item:hover:not(:disabled) {
-    background-color: #2e7fca;
+.context-menu-item:hover:not(:disabled),
+.context-menu-item:focus-visible {
+    background-color: #1f6bb5;
     color: #fff;
     border: none;
+    outline: none;
+}
+
+/* Shortcut letter, right-aligned */
+/* Fixed width, centered: narrow letters like I line up with the others */
+.context-menu-item kbd {
+    margin-left: auto;
+    padding-left: 16px;
+    width: 1em;
+    text-align: center;
+    font-family: inherit;
+    opacity: 0.7;
 }
 
 .context-menu-item:disabled {

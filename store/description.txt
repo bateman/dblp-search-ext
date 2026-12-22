@@ -16,8 +16,8 @@ Search academic publications on dblp.org from everywhere. Type a title in the se
 - Powered by the official dblp.org API for fast, reliable queries.
 
 # Options
-- Popup width: set the default popup width (500-800 px); narrower widths hide some table columns automatically.
-- Maximum number of results: default 30, capped at 1000.
+- Popup width: set the default popup width (560-800 px); narrower widths hide some table columns automatically.
+- Results per page: default 30, capped at 1000.
 - BibTeX key renaming: enable and customize the citation key format with the drag-and-drop builder, plus author capitalization and venue uppercasing.
 - Remove timestamp, biburl, and bibsource fields from copied/downloaded entries.
 - Remove the URL field from copied/downloaded entries.

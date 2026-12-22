@@ -25,7 +25,9 @@ function cancelStatusTimer(id) {
 }
 
 /**
- * Displays a status message with a loading spinner.
+ * Displays a status message. Messages that end in "..." describe work in
+ * progress ("Searching...") and get a loading spinner; results and errors
+ * do not.
  * When timeout is greater than 0 the status auto-clears after that delay;
  * pass 0 (or a negative value) to keep it visible until cleared explicitly
  * via clearStatus() or a subsequent updateStatus() call.
@@ -36,47 +38,36 @@ function cancelStatusTimer(id) {
  * @param {string} [id="status"] - ID of the status element to update
  */
 export function updateStatus(message, timeout = 2000, id = "status") {
-  // `${message}&nbsp;<img class="status" src="../images/spinner.gif" />&nbsp;`
   const statusElement = document.getElementById(id);
-  if (statusElement) {
-    // Cancel any pending auto-clear from a previous update on this element
-    cancelStatusTimer(id);
+  if (!statusElement) {
+    return;
+  }
+  // Cancel any pending auto-clear from a previous update on this element
+  cancelStatusTimer(id);
 
-    // Style error messages (the codebase-wide convention prefixes them
-    // with "Error") in red, and reset the style for everything else
-    statusElement.classList.toggle("error", /^Error\b/.test(message));
+  // Style error messages (the codebase-wide convention prefixes them
+  // with "Error") in red, and reset the style for everything else
+  statusElement.classList.toggle("error", /^Error\b/.test(message));
+  statusElement.textContent = message;
 
-    // Clear existing content
-    statusElement.textContent = "";
-
-    // Create text node
-    const textNode = document.createTextNode(message);
-    statusElement.appendChild(textNode);
-
-    // Create space element
-    const space = document.createTextNode("\u00A0"); // Non-breaking space
-    statusElement.appendChild(space);
-
-    // Create and configure spinner image
+  if (message.endsWith("...")) {
     const spinner = document.createElement("img");
     spinner.className = "status";
     spinner.src = "../images/spinner.gif";
-    spinner.alt = "Loading";
+    spinner.alt = "";
     spinner.width = 16;
     spinner.height = 16;
+    statusElement.appendChild(document.createTextNode("\u00A0"));
     statusElement.appendChild(spinner);
+  }
 
-    // Add trailing space
-    statusElement.appendChild(space.cloneNode());
-
-    // Clear after timeout, unless persistent (timeout <= 0)
-    if (timeout > 0) {
-      const timerId = setTimeout(() => {
-        statusElement.textContent = "";
-        statusTimers.delete(id);
-      }, timeout);
-      statusTimers.set(id, timerId);
-    }
+  // Clear after timeout, unless persistent (timeout <= 0)
+  if (timeout > 0) {
+    const timerId = setTimeout(() => {
+      statusElement.textContent = "";
+      statusTimers.delete(id);
+    }, timeout);
+    statusTimers.set(id, timerId);
   }
 }
 

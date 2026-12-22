@@ -1,57 +1,123 @@
+/* Same font stack as the popup */
 body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
     font-size: 14px;
-}
-
-div.options {
-    flex-direction: column;
-    margin: 20px;
-}
-
-div {
-    flex-direction: column;
-    margin: 20px;
-    color:#0a4da5;
-    font-weight: bold;
+    line-height: 1.45;
+    color: #333;
+    max-width: 680px;
+    margin: 0 auto;
+    padding: 0 20px 40px;
 }
 
 img {
     width: 24px;
     height: 24px;
+    vertical-align: middle;
 }
 
 h1 {
     color: #0a4da5;
     font-weight: bold;
     font-size: 22px;
-    text-align: center;
+    margin: 24px 0 4px;
 }
 
-label {
-    font-weight: bold;
+.intro {
+    margin: 0 0 8px;
+    color: #595959;
 }
 
-.option {
+section.options {
+    margin: 0;
+    padding: 16px 0;
+    border-top: 1px solid #e5e5e5;
+}
+
+h2.option,
+h3.option {
     color: #0a4da5;
-    display: inline-block;
-    margin-bottom: 5px;
+    font-size: 16px;
+    margin: 0 0 4px;
+}
+
+h3.option {
+    font-size: 14px;
+    margin-top: 14px;
 }
 
 .optiondesc {
-    font-style: italic;
-    color: #6e6f74;
+    color: #595959;
+    margin: 0 0 8px;
 }
 
 .optionval {
     color: #000000;
+    font-weight: 600;
 }
 
-input[type="checkbox"] {
-    vertical-align: middle;
+/* One control per line: checkbox before its label, or label then input */
+.control {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 6px 0;
+}
+
+.control input[type="checkbox"] {
+    margin: 0;
+}
+
+.field-error {
+    color: #b91a2d;
+    font-weight: 600;
+}
+
+input[aria-invalid="true"] {
+    border-color: #b91a2d;
+    outline-color: #b91a2d;
+}
+
+.footer {
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid #e5e5e5;
+    color: #595959;
+    font-size: 13px;
+}
+
+.footer a {
+    color: #0a4da5;
+}
+
+.footer img.footer-gh {
+    width: 14px;
+    height: 14px;
+    vertical-align: -2px;
+}
+
+/* Saved / error message: a toast that stays in view however far the page
+   is scrolled */
+#status {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    max-width: 320px;
+    padding: 8px 12px;
+    border-radius: 4px;
+    background: #0a4da5;
+    color: #fff;
+    font-weight: 600;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+#status:empty {
+    display: none;
 }
 
 /* Citation Key Builder - Drag & Drop */
 .citation-key-builder {
-    margin-top: 10px;
+    margin-top: 6px;
     padding: 15px;
     border: 1px solid #ddd;
     border-radius: 6px;
@@ -64,9 +130,9 @@ input[type="checkbox"] {
 
 .available-fields .fields-container {
     margin-top: 4px;
+    margin-bottom: 8px;
     margin-left: 0;
     margin-right: 0;
-    margin-bottom: 0;
 }
 
 .fields-container {
@@ -79,13 +145,18 @@ input[type="checkbox"] {
 
 .field-token {
     padding: 6px 12px;
-    background-color: #2e7fca;
+    background-color: #1f6bb5;
     color: white;
     border-radius: 4px;
     cursor: grab;
     font-size: 13px;
     user-select: none;
     transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.field-token:focus-visible {
+    outline: 2px solid #0a4da5;
+    outline-offset: 2px;
 }
 
 .field-token:hover {
@@ -104,7 +175,7 @@ input[type="checkbox"] {
 }
 
 .field-token.in-dropzone {
-    background-color: #28a745;
+    background-color: #1e7e34;
 }
 
 .field-token.separator-token {
@@ -117,14 +188,19 @@ input[type="checkbox"] {
     background-color: #5a6268;
 }
 
-.field-token .remove-btn {
+.field-token .remove-btn,
+.field-token .remove-btn:hover {
     margin-left: 6px;
-    cursor: pointer;
+    padding: 0 2px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
     font-weight: bold;
-    opacity: 0.7;
+    opacity: 0.8;
 }
 
-.field-token .remove-btn:hover {
+.field-token .remove-btn:hover,
+.field-token .remove-btn:focus-visible {
     opacity: 1;
 }
 
@@ -152,8 +228,8 @@ input[type="checkbox"] {
 }
 
 .dropzone:empty::before {
-    content: "Drop fields here...";
-    color: #aaa;
+    content: "Click or drop fields here";
+    color: #767676;
     font-style: italic;
 }
 
@@ -163,8 +239,14 @@ input[type="checkbox"] {
     border-top: 1px solid #ddd;
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
+}
+
+.preview-source {
+    margin: 0;
+    font-size: 12px;
 }
 
 .preview-text {
@@ -177,16 +259,22 @@ input[type="checkbox"] {
     border: 1px solid #ddd;
 }
 
+/* Empty key pattern: the preview explains what happens instead */
+.preview-text.error {
+    font-family: inherit;
+    color: #b91a2d;
+    border-color: #e3a5ad;
+}
+
 .format-options {
     margin: 12px 0 0;
-    margin-left: 20px;
-    padding-top: 10px;
+    padding-top: 6px;
     border-top: 1px solid #ddd;
 }
 
 button {
     cursor: pointer;
-    background: #2e7fca;
+    background: #1f6bb5;
     transition: background-color 0.3s ease;
     color: #ffffff;
     border: none;
@@ -196,6 +284,11 @@ button {
 button:hover {
     background-color: #0a4da5;
 }
+
+button:disabled {
+    background-color: #9aa5b1;
+    cursor: not-allowed;
+}
 #status.error {
-    color: #b91a2d; /* same red as the popup's error status */
+    background: #b91a2d; /* same red as the popup's error status */
 }

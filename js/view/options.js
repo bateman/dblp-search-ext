@@ -5,8 +5,12 @@
  */
 
 import { updateStatus } from "./commons.js";
-import { validateMaxResults, validatePopupWidth } from "../utils/validation.js";
-import { resolveCitationKeyFields } from "../utils/bibtex.js";
+import {
+  validateMaxResults,
+  validatePopupWidth,
+  clampPopupWidth,
+} from "../utils/validation.js";
+import { resolveCitationKeyFields, buildCitationKey } from "../utils/bibtex.js";
 import {
   isValidZoteroTargetId,
   buildZoteroTargetPaths,
@@ -43,14 +47,15 @@ const ALL_VALID_TOKENS = [...VALID_FIELDS, ...VALID_SEPARATORS];
 let separatorCounter = 0;
 
 /**
- * Sample values used for citation key preview display
+ * The record the citation key preview is built for, as the BibTeX processing
+ * extracts it ("Attention Is All You Need", dblp key conf/nips/VaswaniSPUJGKP17)
  * @type {{author: string, year: string, venue: string, title: string}}
  */
-const sampleValues = {
-  author: "author",
-  year: new Date().getFullYear().toString(),
-  venue: "venue",
-  title: "title",
+const SAMPLE_RECORD = {
+  author: "Vaswani",
+  year: "2017",
+  venue: "nips",
+  title: "attention",
 };
 
 /**
@@ -98,6 +103,8 @@ function scheduleAutosave() {
  * Initializes the options page when DOM is loaded
  */
 document.addEventListener("DOMContentLoaded", function () {
+  document.getElementById("version").textContent = browser.runtime.getManifest().version;
+
   // Autosave: persist the options whenever a control changes
   AUTOSAVE_CONTROL_IDS.forEach(function (id) {
     document.getElementById(id).addEventListener("change", scheduleAutosave);
@@ -112,6 +119,11 @@ document.addEventListener("DOMContentLoaded", function () {
   const renamingCheckbox = document.getElementById("renamingCheckbox");
   renamingCheckbox.addEventListener("change", toggleDragDropVisibility);
 
+  // The destination controls only apply while saving to Zotero is enabled
+  document
+    .getElementById("zoteroEnabled")
+    .addEventListener("change", toggleZoteroControls);
+
   // Update preview when formatting options change
   document.getElementById("authorCapitalize").addEventListener("change", updatePreview);
   document.getElementById("venueUppercase").addEventListener("change", updatePreview);
@@ -119,6 +131,15 @@ document.addEventListener("DOMContentLoaded", function () {
   initDragAndDrop();
   restoreOptions();
 });
+
+/**
+ * Enables the Zotero destination controls only while saving to Zotero is on
+ */
+function toggleZoteroControls() {
+  const disabled = !document.getElementById("zoteroEnabled").checked;
+  document.getElementById("zoteroTarget").disabled = disabled;
+  document.getElementById("zoteroLoadTargets").disabled = disabled;
+}
 
 // =====================================
 // Drag & Drop Functions
@@ -146,10 +167,20 @@ function initDragAndDrop() {
   const availableFields = document.getElementById("availableFields");
   const dropzone = document.getElementById("citationKeyDropzone");
 
-  // Add drag events to all field tokens
+  // Add drag events to all field tokens; a click or Enter adds the field
+  // to the end of the key, for those who do not drag
   document.querySelectorAll(".field-token").forEach((token) => {
     token.addEventListener("dragstart", handleDragStart);
     token.addEventListener("dragend", handleDragEnd);
+    token.addEventListener("click", function () {
+      appendAvailableToken(token);
+    });
+    token.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        appendAvailableToken(token);
+      }
+    });
   });
 
   // Dropzone events
@@ -287,6 +318,100 @@ function addTokenToDropzone(dropzone, field, source, isSeparator, insertPosition
 }
 
 /**
+ * Adds an available field or separator to the end of the key
+ * @param {HTMLElement} token - The token in the available fields
+ */
+function appendAvailableToken(token) {
+  const field = token.dataset.field;
+  const isSeparator = VALID_SEPARATORS.includes(field);
+  const dropzone = document.getElementById("citationKeyDropzone");
+  addTokenToDropzone(dropzone, field, "availableFields", isSeparator, null);
+  // The field token hides once used: keep focus in the builder
+  if (!isSeparator) {
+    focusFirstVisibleAvailableToken(dropzone);
+  }
+}
+
+/**
+ * Focuses the first available token still shown, or the key's last token
+ * @param {HTMLElement} dropzone - The dropzone element
+ */
+function focusFirstVisibleAvailableToken(dropzone) {
+  const next = Array.from(document.querySelectorAll("#availableFields .field-token"))
+    .find((t) => t.style.display !== "none");
+  const target = next || dropzone.lastElementChild;
+  if (target) {
+    target.focus();
+  }
+}
+
+/**
+ * Handles the keys of a token in the key: Alt+Left/Right moves it, Delete
+ * or Backspace removes it
+ * @param {KeyboardEvent} e - The keydown event
+ * @param {HTMLElement} token - The token in the dropzone
+ */
+function handleDropzoneTokenKeys(e, token) {
+  if (e.key === "Delete" || e.key === "Backspace") {
+    e.preventDefault();
+    removeTokenWithKeyboard(token);
+    return;
+  }
+  const direction = getMoveDirection(e);
+  if (direction !== 0) {
+    e.preventDefault();
+    moveDropzoneToken(token, direction);
+  }
+}
+
+/**
+ * Gets the direction Alt+Left/Right moves a token in
+ * @param {KeyboardEvent} e - The keydown event
+ * @returns {number} -1 (left), 1 (right) or 0 (not a move key)
+ */
+function getMoveDirection(e) {
+  if (!e.altKey) {
+    return 0;
+  }
+  if (e.key === "ArrowLeft") {
+    return -1;
+  }
+  return e.key === "ArrowRight" ? 1 : 0;
+}
+
+/**
+ * Removes a token from the key and moves focus to its neighbour, or back
+ * to the available fields when it was the last one
+ * @param {HTMLElement} token - The token in the dropzone
+ */
+function removeTokenWithKeyboard(token) {
+  const neighbour = token.nextElementSibling || token.previousElementSibling;
+  removeFieldFromDropzone(token.dataset.field, token.dataset.tokenId,
+    token.classList.contains("separator-token"));
+  if (neighbour) {
+    neighbour.focus();
+  } else {
+    focusFirstVisibleAvailableToken(document.getElementById("citationKeyDropzone"));
+  }
+}
+
+/**
+ * Moves a token in the key one place left or right
+ * @param {HTMLElement} token - The token in the dropzone
+ * @param {number} direction - -1 for left, 1 for right
+ */
+function moveDropzoneToken(token, direction) {
+  const sibling = direction < 0 ? token.previousElementSibling : token.nextElementSibling;
+  if (!sibling) {
+    return;
+  }
+  token.parentElement.insertBefore(token, direction < 0 ? sibling : sibling.nextElementSibling);
+  token.focus();
+  updatePreview();
+  scheduleAutosave();
+}
+
+/**
  * Handles drop event on the citation key dropzone
  * @param {DragEvent} e - The drop event
  */
@@ -352,6 +477,8 @@ function createDropzoneToken(field, isSeparator = false) {
     token.classList.add("separator-token");
   }
   token.draggable = true;
+  token.tabIndex = 0;
+  token.setAttribute("role", "listitem");
   token.dataset.field = field;
 
   // Assign unique tokenId for separators to enable multiple instances
@@ -363,14 +490,27 @@ function createDropzoneToken(field, isSeparator = false) {
   const textNode = document.createTextNode(displayText);
   token.appendChild(textNode);
 
-  const removeBtn = document.createElement("span");
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
   removeBtn.className = "remove-btn";
   removeBtn.title = "Remove";
+  removeBtn.setAttribute("aria-label", "Remove " + getTokenName(field));
+  // The token itself takes Delete; one Tab stop per token is enough
+  removeBtn.tabIndex = -1;
   removeBtn.textContent = "\u00d7";
   token.appendChild(removeBtn);
+  token.setAttribute(
+    "aria-label",
+    getTokenName(field) + ". Alt+Left or Right moves it, Delete removes it."
+  );
 
   token.addEventListener("dragstart", handleDragStart);
   token.addEventListener("dragend", handleDragEnd);
+  token.addEventListener("keydown", function (e) {
+    if (e.target === token) {
+      handleDropzoneTokenKeys(e, token);
+    }
+  });
 
   // Remove button click - use tokenId for separators
   removeBtn.addEventListener("click", function (e) {
@@ -379,6 +519,19 @@ function createDropzoneToken(field, isSeparator = false) {
   });
 
   return token;
+}
+
+/**
+ * Gets the name a screen reader reads for a token
+ * @param {string} field - Field name
+ * @returns {string} e.g. "Author", "Dash separator"
+ */
+function getTokenName(field) {
+  switch (field) {
+    case "dash": return "Dash separator";
+    case "underscore": return "Underscore separator";
+    default: return capitalize(field);
+  }
 }
 
 /**
@@ -450,7 +603,7 @@ function setSelectedFields(fields) {
   const dropzone = document.getElementById("citationKeyDropzone");
 
   // Clear dropzone
-  dropzone.innerHTML = "";
+  dropzone.textContent = "";
 
   // Reset separator counter
   separatorCounter = 0;
@@ -482,48 +635,29 @@ function setSelectedFields(fields) {
 }
 
 /**
- * Safely gets a sample value for a field (avoids object injection)
- * @param {string} field - Field name
- * @returns {string} Sample value for the field
- */
-function getSampleValue(field) {
-  switch (field) {
-    case "author": return sampleValues.author;
-    case "year": return sampleValues.year;
-    case "venue": return sampleValues.venue;
-    case "title": return sampleValues.title;
-    case "dash": return "-";
-    case "underscore": return "_";
-    default: return "";
-  }
-}
-
-/**
  * Updates the citation key preview based on current dropzone configuration
  */
 function updatePreview() {
   const fields = getSelectedFields();
   const preview = document.getElementById("citationKeyPreview");
 
+  preview.classList.toggle("error", fields.length === 0);
   if (fields.length === 0) {
-    preview.textContent = "(select fields)";
+    preview.textContent =
+      "Drop at least one field above. Until then, keys keep the last saved pattern.";
     return;
   }
 
-  const authorCapitalize = document.getElementById("authorCapitalize").checked;
-  const venueUppercase = document.getElementById("venueUppercase").checked;
-
-  const key = fields.map((f) => {
-    let value = getSampleValue(f);
-    if (f === "author" && authorCapitalize) {
-      value = value.charAt(0).toUpperCase() + value.slice(1);
-    }
-    if (f === "venue" && venueUppercase) {
-      value = value.toUpperCase();
-    }
-    return value;
-  }).join("");
-  preview.textContent = key;
+  // Built the same way as the keys of copied entries
+  preview.textContent = buildCitationKey(
+    fields,
+    SAMPLE_RECORD.author,
+    SAMPLE_RECORD.year,
+    SAMPLE_RECORD.venue,
+    SAMPLE_RECORD.title,
+    document.getElementById("authorCapitalize").checked,
+    document.getElementById("venueUppercase").checked
+  );
 }
 
 /**
@@ -663,7 +797,6 @@ function readZoteroTargetSelection() {
  * Saves all user options to browser storage
  */
 function saveOptions() {
-  const maxResultsInput = document.getElementById("maxResults").value;
   const keyRenaming = document.getElementById("renamingCheckbox").checked;
   const citationKeyFields = getSelectedFields();
   const authorCapitalize = document.getElementById("authorCapitalize").checked;
@@ -674,53 +807,82 @@ function saveOptions() {
   const removeUrl = document.getElementById("removeUrl").checked;
   const zoteroEnabled = document.getElementById("zoteroEnabled").checked;
   const zoteroTargetSelection = readZoteroTargetSelection();
-  const popupWidthInput = document.getElementById("popupWidth").value;
 
-  // Validate maxResults input
-  const maxResultsValidation = validateMaxResults(maxResultsInput);
-  if (!maxResultsValidation.valid) {
-    updateStatus("Error: Max results must be between 1 and 1000", 3000);
-    document.getElementById("maxResults").value = maxResultsValidation.value;
-    return;
+  // An invalid value keeps the saved one, so it never stops the other
+  // options from saving
+  browser.storage.local.get({ options: {} }, function (items) {
+    const stored = items.options;
+    const errors = [];
+    const maxResults = keepValidNumber(
+      "maxResults", validateMaxResults, stored.maxResults,
+      "Max results must be between 1 and 1000", errors
+    );
+    const popupWidth = keepValidNumber(
+      "popupWidth", validatePopupWidth, clampPopupWidth(stored.popupWidth),
+      "Popup width must be between 560 and 800", errors
+    );
+    // An empty key pattern keeps the saved one; the preview says so
+    const keptKeyFields = citationKeyFields.length > 0
+      ? citationKeyFields
+      : resolveCitationKeyFields(stored);
+
+    storeOptions({
+      maxResults: maxResults,
+      keyRenaming: keyRenaming,
+      citationKeyFields: keptKeyFields,
+      authorCapitalize: authorCapitalize,
+      venueUppercase: venueUppercase,
+      removeTimestampBiburlBibsource: removeTimestampBiburlBibsource,
+      removeUrl: removeUrl,
+      zoteroEnabled: zoteroEnabled,
+      zoteroTarget: zoteroTargetSelection.target,
+      zoteroTargetName: zoteroTargetSelection.targetName,
+      popupWidth: popupWidth,
+    }, errors);
+  });
+}
+
+/**
+ * Reads a numeric option from its input. When the input is invalid, records
+ * the error, shows it next to the input, puts the saved value back in the
+ * input and returns it.
+ * @param {string} id - ID of the input element
+ * @param {function(*): {valid: boolean, value: number}} validate - Validator
+ * @param {*} storedValue - The value currently saved
+ * @param {string} message - Error shown when the input is invalid
+ * @param {string[]} errors - Collects the error messages
+ * @returns {number} The value to save
+ */
+function keepValidNumber(id, validate, storedValue, message, errors) {
+  const input = document.getElementById(id);
+  const fieldError = document.getElementById(id + "-error");
+  const fresh = validate(input.value);
+  input.setAttribute("aria-invalid", String(!fresh.valid));
+  if (fresh.valid) {
+    fieldError.textContent = "";
+    return fresh.value;
   }
-  const maxResults = maxResultsValidation.value;
+  errors.push(message);
+  // The validator falls back to the default when nothing valid is saved
+  const kept = validate(storedValue).value;
+  fieldError.textContent = `${message}: kept ${kept}.`;
+  input.value = kept;
+  return kept;
+}
 
-  // Validate popupWidth input
-  const popupWidthValidation = validatePopupWidth(popupWidthInput);
-  if (!popupWidthValidation.valid) {
-    updateStatus("Error: Popup width must be between 500 and 800", 3000);
-    document.getElementById("popupWidth").value = popupWidthValidation.value;
-    return;
-  }
-  const popupWidth = popupWidthValidation.value;
-
-  // Validate citation key fields
-  if (keyRenaming && citationKeyFields.length === 0) {
-    updateStatus("Error: Please select at least one field for citation key", 3000);
-    return;
-  }
-
-  browser.storage.local.set(
-    {
-      options: {
-        maxResults: maxResults,
-        keyRenaming: keyRenaming,
-        citationKeyFields: citationKeyFields,
-        authorCapitalize: authorCapitalize,
-        venueUppercase: venueUppercase,
-        removeTimestampBiburlBibsource: removeTimestampBiburlBibsource,
-        removeUrl: removeUrl,
-        zoteroEnabled: zoteroEnabled,
-        zoteroTarget: zoteroTargetSelection.target,
-        zoteroTargetName: zoteroTargetSelection.targetName,
-        popupWidth: popupWidth,
-      },
-    },
-    function () {
-      // Update status to let user know options were saved.
-      updateStatus("Options saved successfully", 2000);
+/**
+ * Saves the options and reports the first error, if any, else success
+ * @param {Object} options - The options to store
+ * @param {string[]} errors - Errors found while reading the inputs
+ */
+function storeOptions(options, errors) {
+  browser.storage.local.set({ options: options }, function () {
+    if (errors.length > 0) {
+      updateStatus("Error: " + errors[0], 5000);
+    } else {
+      updateStatus("Saved", 2000);
     }
-  );
+  });
 }
 
 /**
@@ -763,10 +925,11 @@ function restoreOptions() {
         items.options.zoteroTargetName
       );
       document.getElementById("popupWidth").value =
-        items.options.popupWidth || 800;
+        clampPopupWidth(items.options.popupWidth);
 
       // Show/hide drag & drop based on checkbox state
       toggleDragDropVisibility();
+      toggleZoteroControls();
 
       setSelectedFields(resolveCitationKeyFields(items.options));
     }

@@ -2,6 +2,7 @@
 <html lang="en">
 
 <head>
+    <meta charset="utf-8">
     <title>dblp Search - Extension Options</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" type="text/css" href="../css/options.css">
@@ -10,110 +11,109 @@
 
 <body>
     <h1>
-        <img src="../images/icon-256.png" alt="dblp Search">
-        dblp Search - Extension Options
+        <img src="../images/icon-256.png" alt="">
+        dblp Search options
     </h1>
+    <p class="intro">Changes are saved automatically.</p>
 
-    <div class="options">
-        <label class="option">Popup width</label>
-        <br>
-        <label class="optiondesc">Set the default width of the popup window (500-800 pixels). At narrower widths, some table columns will be hidden automatically.</label>
-        <br>
-        <label class="optionval" for="popupWidth">Popup width (pixels):</label>
-        <input type="number" id="popupWidth" min="500" max="800" value="800">
-    </div>
+    <section class="options">
+        <h2 class="option">Popup width</h2>
+        <p class="optiondesc">The width of the popup window, 560-800 pixels. At narrower widths, some table columns are hidden.</p>
+        <div class="control">
+            <label class="optionval" for="popupWidth">Popup width (pixels):</label>
+            <input type="number" id="popupWidth" min="560" max="800" value="800" aria-describedby="popupWidth-error">
+            <span id="popupWidth-error" class="field-error"></span>
+        </div>
+    </section>
 
-    <div class="options">
-        <label class="option">Maximum number of search results (hits) to return</label>
-        <br>
-        <label class="optiondesc">Default is 30. For bandwidth reasons, this number is capped at 1000.</label>
-        <br>
-        <label class="optionval" for="maxResults">Number of results to return:</label>
-        <input type="number" id="maxResults" min="1" max="1000">
-    </div>
+    <section class="options">
+        <h2 class="option">Results per page</h2>
+        <p class="optiondesc">How many results each page of a search shows, 1-1000. The default is 30.</p>
+        <div class="control">
+            <label class="optionval" for="maxResults">Results per page:</label>
+            <input type="number" id="maxResults" min="1" max="1000" aria-describedby="maxResults-error">
+            <span id="maxResults-error" class="field-error"></span>
+        </div>
+    </section>
 
-    <div class="options">
-        <label class="option">BibTeX key format</label>
-        <br>
-        <label class="optiondesc">When enabled, customize the citation key by dragging fields (Author, Year, Venue, Title) in your preferred order.</label>
-        <br>
-        <label class="optionval" for="renamingCheckbox">Enable BibTex citation key renaming:</label>
-        <input type="checkbox" id="renamingCheckbox">
-        <br><br>
-        <label id="citationKeyPatternLabel" class="option">Citation key pattern</label>
+    <section class="options">
+        <h2 class="option">BibTeX citation key</h2>
+        <p class="optiondesc">When enabled, copied entries get a citation key built from the fields below, instead of dblp's key.</p>
+        <div class="control">
+            <input type="checkbox" id="renamingCheckbox">
+            <label class="optionval" for="renamingCheckbox">Rename BibTeX citation keys</label>
+        </div>
+        <h3 id="citationKeyPatternLabel" class="option">Citation key pattern</h3>
         <div class="citation-key-builder">
+            <p class="optiondesc">Click a field, or drag it, to add it to the key. The separators (- and _) can be used more than once. To remove a field, click its &times; or drag it back. With the keyboard: Enter adds a field, Alt+&larr;/&rarr; moves it, Delete removes it.</p>
             <div class="available-fields">
-                <span class="optionval">Available fields:</span>
-                <div id="availableFields" class="fields-container">
-                    <div class="field-token" draggable="true" data-field="author">Author</div>
-                    <div class="field-token" draggable="true" data-field="year">Year</div>
-                    <div class="field-token" draggable="true" data-field="venue">Venue</div>
-                    <div class="field-token" draggable="true" data-field="title">Title</div>
-                    <div class="field-token separator-token" draggable="true" data-field="dash" data-separator="true">-</div>
-                    <div class="field-token separator-token" draggable="true" data-field="underscore" data-separator="true">_</div>
+                <span class="optionval" id="availableFieldsLabel">Fields and separators:</span>
+                <div id="availableFields" class="fields-container" role="group" aria-labelledby="availableFieldsLabel">
+                    <div class="field-token" draggable="true" tabindex="0" role="button" data-field="author">Author</div>
+                    <div class="field-token" draggable="true" tabindex="0" role="button" data-field="year">Year</div>
+                    <div class="field-token" draggable="true" tabindex="0" role="button" data-field="venue">Venue</div>
+                    <div class="field-token" draggable="true" tabindex="0" role="button" data-field="title">Title</div>
+                    <div class="field-token separator-token" draggable="true" tabindex="0" role="button" aria-label="Dash separator" data-field="dash" data-separator="true">-</div>
+                    <div class="field-token separator-token" draggable="true" tabindex="0" role="button" aria-label="Underscore separator" data-field="underscore" data-separator="true">_</div>
                 </div>
             </div>
             <div class="dropzone-area">
-                <span class="optionval">Drag fields here to compose key:</span>
-                <div id="citationKeyDropzone" class="dropzone"></div>
+                <span class="optionval" id="dropzoneLabel">Your key:</span>
+                <div id="citationKeyDropzone" class="dropzone" role="list" aria-labelledby="dropzoneLabel"></div>
             </div>
             <div class="preview-area">
                 <span class="optionval">Preview:</span>
-                <span id="citationKeyPreview" class="preview-text"></span>
+                <span id="citationKeyPreview" class="preview-text" aria-live="polite"></span>
+                <span class="optiondesc preview-source">for “Attention Is All You Need”, Vaswani et al., NeurIPS 2017</span>
             </div>
             <div class="format-options">
-                <label class="optiondesc">When enabled, the first letter of the author's last name will be capitalized.</label>
-                <br>
-                <label class="optionval" for="authorCapitalize">Capitalize author name:</label>
-                <input type="checkbox" id="authorCapitalize">
-                <br><br>
-                <label class="optiondesc">When enabled, the venue abbreviation will be in uppercase.</label>
-                <br>
-                <label class="optionval" for="venueUppercase">Uppercase venue:</label>
-                <input type="checkbox" id="venueUppercase">
+                <div class="control">
+                    <input type="checkbox" id="authorCapitalize">
+                    <label class="optionval" for="authorCapitalize">Capitalize the author's last name</label>
+                </div>
+                <div class="control">
+                    <input type="checkbox" id="venueUppercase">
+                    <label class="optionval" for="venueUppercase">Write the venue in uppercase</label>
+                </div>
             </div>
         </div>
-    </div>
+    </section>
 
-    <div class="options">
-        <label class="option">Remove timestamp, biburl, and bibsource from BibTeX</label>
-        <br>
-        <label class="optiondesc">When enabled, the fields are removed when copying the BibTeX entry.</label>
-        <br>
-        <label class="optionval" for="removeTimestampBiburlBibsource">Enable removing fields:</label>
-        <input type="checkbox" id="removeTimestampBiburlBibsource">
-    </div>
+    <section class="options">
+        <h2 class="option">Fields removed from BibTeX</h2>
+        <p class="optiondesc">Fields left out of every copied, downloaded or saved entry.</p>
+        <div class="control">
+            <input type="checkbox" id="removeTimestampBiburlBibsource">
+            <label class="optionval" for="removeTimestampBiburlBibsource">Remove timestamp, biburl and bibsource</label>
+        </div>
+        <div class="control">
+            <input type="checkbox" id="removeUrl">
+            <label class="optionval" for="removeUrl">Remove url</label>
+        </div>
+    </section>
 
-    <div class="options">
-        <label class="option">Remove URL from BibTeX</label>
-        <br>
-        <label class="optiondesc">When enabled, the URL field is removed when copying the BibTeX entry.</label>
-        <br>
-        <label class="optionval" for="removeUrl">Enable removing URL field:</label>
-        <input type="checkbox" id="removeUrl">
-    </div>
+    <section class="options">
+        <h2 class="option">Save to Zotero</h2>
+        <p class="optiondesc">When enabled, a 'Save to Zotero' button next to each result imports the entry into the Zotero desktop app, which must be running. On first use, the browser asks for permission to connect to Zotero on your computer (127.0.0.1).</p>
+        <div class="control">
+            <input type="checkbox" id="zoteroEnabled">
+            <label class="optionval" for="zoteroEnabled">Enable saving to Zotero</label>
+        </div>
+        <p class="optiondesc">Entries are saved to the library or collection selected in the Zotero window, unless you pin a destination here. Click 'Load from Zotero' (Zotero must be running) to list your libraries and collections.</p>
+        <div class="control">
+            <label class="optionval" for="zoteroTarget">Save destination:</label>
+            <select id="zoteroTarget">
+                <option value="">Currently selected in Zotero</option>
+            </select>
+            <button id="zoteroLoadTargets" type="button">Load from Zotero</button>
+        </div>
+    </section>
 
-    <div class="options">
-        <label class="option">Save BibTeX entries to Zotero</label>
-        <br>
-        <label class="optiondesc">When enabled, a 'Save to Zotero' button next to each result imports the entry into the currently selected collection of the Zotero desktop app. Zotero must be running. On first use, the browser asks for permission to connect to Zotero on your computer (127.0.0.1).</label>
-        <br>
-        <label class="optionval" for="zoteroEnabled">Enable saving to Zotero:</label>
-        <input type="checkbox" id="zoteroEnabled">
-        <br><br>
-        <label class="optiondesc">Entries are saved to the library or collection currently selected in the Zotero window, unless you pin a fixed destination here. Click 'Load from Zotero' (Zotero must be running) to list your libraries and collections.</label>
-        <br>
-        <label class="optionval" for="zoteroTarget">Save destination:</label>
-        <select id="zoteroTarget">
-            <option value="">Currently selected in Zotero</option>
-        </select>
-        <button id="zoteroLoadTargets" type="button">Load from Zotero</button>
-    </div>
-
-    <div class="options">
-        <label class="optiondesc">Changes are saved automatically.</label>
-    </div>
-    <div id="status"></div>
+    <footer class="footer">
+        dblp Search <span id="version"></span> ·
+        <a href="https://github.com/bateman/dblp-search-ext" target="_blank" rel="noopener noreferrer">Source code and issues on GitHub <img class="footer-gh" src="../images/github.png" alt=""></a>
+    </footer>
+    <div id="status" role="status" aria-live="polite"></div>
 </body>
 
 </html>

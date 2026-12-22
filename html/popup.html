@@ -2,6 +2,7 @@
 <html lang="en">
 
 <head>
+    <meta charset="utf-8">
     <title>Search research papers on dblp</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" type="text/css" href="../css/popup.css">
@@ -9,30 +10,32 @@
 </head>
 
 <body>
-    <div>
-        <input type="text" id="paperTitle" placeholder="Enter paper title">
-        <button id="searchButton" title="Search on dblp">
-            <img src="../images/magnifier-icon.png" alt="Search">
-        </button>
-        <button id="openInTab" title="Open in new tab">
-            <img src="../images/open-in-tab.png" alt="Open in new tab">
-        </button>
-        <button id="clearButton">
-            <img src="../images/clear.png" title="Clear results">
-        </button>
-    </div>
-    <div id="status"></div>
-    <div id="count"></div>
-    <div id="pagination"></div>
+    <header class="toolbar">
+        <div class="search-row">
+            <input type="text" id="paperTitle" placeholder="Search dblp: title, author, venue…" aria-label="Search dblp">
+            <button id="searchButton" title="Search on dblp" aria-label="Search on dblp">
+                <img src="../images/magnifier-icon.png" alt="">
+            </button>
+            <button id="openInTab" title="Open in new tab" aria-label="Open in new tab">
+                <img src="../images/open-in-tab.png" alt="">
+            </button>
+            <button id="clearButton" title="Clear results" aria-label="Clear results">
+                <img src="../images/clear.png" alt="">
+            </button>
+            <button id="optionsButton" title="Options" aria-label="Options">
+                <img src="../images/settings.svg" alt="">
+            </button>
+        </div>
+        <div id="status" role="status" aria-live="polite"></div>
+        <div id="count"></div>
+    </header>
+    <section id="empty-state" hidden>
+        <p>Search dblp by paper title, author or venue, then copy the BibTeX with one click or the C key.</p>
+        <p>Tip: select text on a page before opening the popup to search for it.
+            <button type="button" id="emptyOptionsLink" class="link-button">Citation key and Zotero options</button></p>
+    </section>
     <div id="results"></div>
     <div id="pagination-bottom"></div>
-        <div class="footer-gh">
-        ver. <span id="version"></span>&nbsp;-&nbsp;
-        <a class="footer-gh" href="https://github.com/bateman/dblp-search-ext" target="_blank" rel="noopener noreferrer">
-            Fork me on <img class="footer-gh" src="../images/github.png" />
-        </a>
-    </div>
-    </div>
 </body>
 
 </html>
