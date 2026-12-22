@@ -577,7 +577,7 @@ describe("PublicationModel", () => {
         }),
       });
 
-      const result = await model.searchPublications("test", 50);
+      await model.searchPublications("test", 50);
 
       const fetchUrl = globalThis.fetch.mock.calls[0][0];
       expect(fetchUrl).toContain("&f=50");
@@ -595,7 +595,7 @@ describe("PublicationModel", () => {
         }),
       });
 
-      const result = await model.searchPublications("test");
+      await model.searchPublications("test");
 
       const fetchUrl = globalThis.fetch.mock.calls[0][0];
       expect(fetchUrl.startsWith("https://api.dblp.org/v1/search/publ/api?")).toBe(true);
@@ -614,7 +614,7 @@ describe("PublicationModel", () => {
         }),
       });
 
-      const result = await model.searchPublications("test", 0);
+      await model.searchPublications("test", 0);
 
       const fetchUrl = globalThis.fetch.mock.calls[0][0];
       expect(fetchUrl).not.toContain("&f=");
@@ -632,7 +632,7 @@ describe("PublicationModel", () => {
         }),
       });
 
-      const result = await model.searchPublications("test query & special");
+      await model.searchPublications("test query & special");
 
       const fetchUrl = globalThis.fetch.mock.calls[0][0];
       expect(fetchUrl).toContain("q=test%20query%20%26%20special");
