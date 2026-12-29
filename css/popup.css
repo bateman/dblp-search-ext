@@ -3,6 +3,10 @@ html {
     scroll-padding-top: 84px;
 }
 
+html:has(#batch-actions:not([hidden])) {
+    scroll-padding-top: 122px;
+}
+
 body {
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
     font-size: 12px;
@@ -72,7 +76,7 @@ div {
     align-items: center;
 }
 
-input {
+#paperTitle {
     flex: 1;
     min-width: 150px;
     max-width: calc(100% - 90px);
@@ -219,6 +223,62 @@ img {
     color: #b91a2d; /* this is for the error message in the count div */
 }
 
+#batch-actions {
+    gap: 6px;
+    padding: 5px 0;
+    flex-wrap: wrap;
+}
+
+#batch-actions label {
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+}
+
+#batch-actions input,
+#results .row-selector {
+    flex: none;
+    min-width: 0;
+    width: 15px;
+    height: 15px;
+    margin: 0 6px 0 0;
+    vertical-align: middle;
+    cursor: pointer;
+    accent-color: #1a5a9e;
+}
+
+#selection-count {
+    margin-right: auto;
+    margin-left: 3px;
+    padding-left: 9px;
+    border-left: 1px solid #ccc;
+    color: #555;
+    font-variant-numeric: tabular-nums;
+}
+
+#batch-actions button,
+#batch-actions select {
+    margin: 0;
+    padding: 4px 7px;
+    border: 1px solid #1a5a9e;
+    border-radius: 4px;
+    font: inherit;
+    color: #0a4da5;
+    background: white;
+}
+
+#batch-actions button:enabled:hover {
+    color: white;
+    background: #1a5a9e;
+}
+
+#batch-actions :disabled,
+#results .row-selector:disabled {
+    color: #767676;
+    border-color: #ddd;
+    cursor: not-allowed;
+}
+
 /* Full width, so the table lines up with the keyboard tip above it */
 #results table {
     width: 100%;
@@ -249,7 +309,7 @@ img {
 /* Col 1: Type (icon) - minimal, centered */
 #results thead th:nth-child(1),
 #results tbody td:nth-child(1) {
-    width: 24px;
+    width: 42px;
     padding: 6px 4px;
     text-align: center;
 }
