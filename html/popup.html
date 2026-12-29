@@ -28,6 +28,17 @@
         </div>
         <div id="status" role="status" aria-live="polite"></div>
         <div id="count"></div>
+        <div id="batch-actions" role="group" aria-label="Batch BibTeX export" hidden>
+            <label><input type="checkbox" id="select-visible" aria-label="Select all visible results">All on page</label>
+            <span id="selection-count" aria-live="polite"></span>
+            <button type="button" id="copy-selected" disabled>Copy selected</button>
+            <select id="download-format" aria-label="BibTeX download format" hidden>
+                <option value="combined">One .bib file</option>
+                <option value="separate">Separate files</option>
+            </select>
+            <button type="button" id="download-selected" disabled hidden>Download selected</button>
+            <button type="button" id="cancel-export" hidden>Cancel export</button>
+        </div>
     </header>
     <section id="empty-state" hidden>
         <p>Search dblp by paper title, author or venue, then copy the BibTeX with one click or the C key.</p>

@@ -7,6 +7,7 @@
 import { updateStatus, clearStatus } from "./commons.js";
 import { isValidURL, parseSearchWithDefaults, clampPopupWidth } from "../utils/validation.js";
 import { processBibtexData, buildBibtexFilename } from "../utils/bibtex.js";
+import { prepareBibtexBatch, joinBibtexEntries, buildBibtexFiles } from "../utils/bibtexBatch.js";
 import {
   isValidZoteroTargetId,
   isZoteroPermissionDeclared,
@@ -20,9 +21,9 @@ const browser = window.msBrowser || window.browser || window.chrome;
 // Index of the row with keyboard focus (the "active" row), -1 for none
 let selectedRowIndex = -1;
 
-// Indexes of all selected rows. Shift+arrows, Shift+click and Ctrl/Cmd+click
-// select several rows, whose BibTeX C then copies as one block.
+// The checkboxes and keyboard shortcuts share one selection.
 const selectedRows = new Set();
+let activeBatch = null;
 
 // Row a Shift+click or Shift+arrow range starts from
 let selectionAnchor = -1;
@@ -90,6 +91,8 @@ let shortcutUses = 0;
 // =====================================
 
 document.addEventListener("DOMContentLoaded", function () {
+  setupBatchActions();
+
   // Restore popup width from storage
   restorePopupWidth();
 
@@ -206,7 +209,8 @@ function shouldIgnoreShortcuts() {
   const activeTag = document.activeElement ? document.activeElement.tagName : "";
   // Buttons are left out: after a click the button keeps focus, and the
   // arrow and letter shortcuts must keep working on the selected row
-  return activeTag === "SELECT" || activeTag === "INPUT";
+  return activeTag === "SELECT" ||
+    (activeTag === "INPUT" && document.activeElement.id !== "select-visible");
 }
 
 /**
@@ -271,6 +275,11 @@ function recordShortcutUse() {
  * @returns {boolean} True if the event was handled
  */
 function handleRowNavigationKeys(event, rows) {
+  if (event.key === " " && document.activeElement.matches("tr[data-index]")) {
+    event.preventDefault();
+    if (!event.repeat) selectRow(selectedRowIndex, "toggle");
+    return true;
+  }
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     navigateRows(rows, event.key === "ArrowDown" ? 1 : -1, event.shiftKey);
@@ -398,6 +407,7 @@ function sendMessage(dictObject, onResult) {
  *   REQUEST_PREVIOUS_PAGE message
  */
 function sendSearchRequest(message) {
+  cancelBatch();
   latestSearchId++;
   const searchId = latestSearchId;
   sendMessage(message, function (response) {
@@ -609,6 +619,8 @@ function updatePublicationsCount(
  * Clears the results table content
  */
 function clearResultsTable() {
+  cancelBatch();
+  resetSelectedRow();
   const results = document.getElementById("results");
   if (results) {
     results.textContent = "";
@@ -801,7 +813,9 @@ function createPublicationRow(result, index) {
   row.dataset.doi = isDoi(result.doi) ? result.doi : "";
   row.dataset.bibtexUrl = result.bibtexLink || "";
 
-  row.appendChild(createTypeCell(result.type));
+  const typeCell = createTypeCell(result.type);
+  typeCell.prepend(createRowSelector(result, index));
+  row.appendChild(typeCell);
   row.appendChild(createTitleCell(result));
 
   const authorsCell = document.createElement("td");
@@ -829,8 +843,8 @@ function createPublicationRow(result, index) {
 
   // Add click handler to select row: Shift extends, Ctrl/Cmd toggles
   row.addEventListener("click", function (e) {
-    // Don't select if clicking on a link or button (or their children)
-    if (e.target.closest("a") || e.target.closest("button")) {
+    // Links, buttons and checkboxes handle their own clicks.
+    if (e.target.closest("a, button, input")) {
       return;
     }
     selectRow(index, selectionModeOf(e));
@@ -1180,8 +1194,12 @@ document.addEventListener("click", function() {
  * Rebuilds the table with current filter and sort settings
  */
 function rebuildTableWithFilters() {
+  // Rows get new indices when sorting or filtering. Match by publication
+  // URL instead, and drop entries the user has filtered out.
+  const selected = new Set(getSelectedRowElements().map((row) => row.dataset.bibtexUrl));
   const filtered = applyFiltersAndSort(originalPublications);
   displayTableWithPublications(filtered);
+  if (selected.size) selectMatchingRows((row) => selected.has(row.dataset.bibtexUrl));
 }
 
 /**
@@ -1268,6 +1286,7 @@ function displayTableWithPublications(publications) {
   results.appendChild(createKeyboardHint());
 
   results.appendChild(table);
+  syncBatchActions();
 
   // Clamp the authors column to the height of each row's title
   clampAuthorsToTitleHeight(table);
@@ -1485,6 +1504,7 @@ function resetSelectedRow() {
   selectedRowIndex = -1;
   selectionAnchor = -1;
   selectedRows.clear();
+  document.getElementById("batch-actions").hidden = true;
 }
 
 /**
@@ -1548,14 +1568,83 @@ function selectRow(index, mode = "single") {
   }
   updateSelectedSet(index, mode);
   selectedRowIndex = index;
+  syncRowSelection(rows);
+  // The caller scrolls when needed: scrolling would close an opening menu
+  rows.item(index).focus({ preventScroll: true });
+}
+
+function syncRowSelection(rows) {
   rows.forEach(function (row, i) {
     const selected = selectedRows.has(i);
     row.classList.toggle("selected", selected);
     row.setAttribute("aria-selected", String(selected));
-    row.tabIndex = i === index ? 0 : -1;
+    row.tabIndex = i === Math.max(0, selectedRowIndex) ? 0 : -1;
+    const box = row.querySelector(".row-selector");
+    box.checked = selected && !box.disabled;
   });
-  // The caller scrolls when needed: scrolling would close an opening menu
-  rows.item(index).focus({ preventScroll: true });
+  syncBatchActions();
+}
+
+function createRowSelector(result, index) {
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.className = "row-selector";
+  box.tabIndex = -1; // The grid has one tab stop. Space toggles its focused row.
+  box.setAttribute("aria-label", "Select " + result.title);
+  box.disabled = !isValidURL(result.bibtexLink);
+  box.addEventListener("click", (event) => selectRow(index, event.shiftKey ? "range" : "toggle"));
+  return box;
+}
+
+function selectMatchingRows(matches) {
+  const rows = document.querySelectorAll("#results-table tbody tr[data-index]");
+  selectedRows.clear();
+  rows.forEach((row, i) => {
+    if (matches(row) && !row.querySelector(".row-selector").disabled) selectedRows.add(i);
+  });
+  selectedRowIndex = selectedRows.values().next().value ?? -1;
+  selectionAnchor = selectedRowIndex;
+  syncRowSelection(rows);
+}
+
+function setupBatchActions() {
+  document.getElementById("select-visible").addEventListener("change", (event) => {
+    selectMatchingRows(() => event.target.checked);
+  });
+  document.getElementById("copy-selected").addEventListener("click", () => {
+    exportRows(getSelectedRowElements(), "copy");
+  });
+  document.getElementById("download-selected").addEventListener("click", () => {
+    exportRows(getSelectedRowElements(), document.getElementById("download-format").value);
+  });
+  document.getElementById("cancel-export").addEventListener("click", () => {
+    cancelBatch();
+    updateStatus("Export cancelled.", 2500);
+  });
+}
+
+function syncBatchActions() {
+  const available = document.querySelectorAll("#results-table .row-selector:enabled").length;
+  const count = document.querySelectorAll("#results-table .row-selector:checked").length;
+  document.getElementById("batch-actions").hidden = available === 0 && !activeBatch;
+  const all = document.getElementById("select-visible");
+  all.checked = count > 0 && count === available;
+  all.indeterminate = count > 0 && count < available;
+  document.getElementById("selection-count").textContent = count + " selected";
+  document.getElementById("copy-selected").disabled = !count || !!activeBatch;
+  const download = document.getElementById("download-selected");
+  download.disabled = !count || !!activeBatch;
+  download.hidden = !downloadsSupported || !!activeBatch;
+  document.getElementById("download-format").hidden = download.hidden;
+  document.getElementById("cancel-export").hidden = !activeBatch;
+}
+
+function cancelBatch() {
+  if (activeBatch) {
+    activeBatch.abort();
+    activeBatch = null;
+    syncBatchActions();
+  }
 }
 
 /**
@@ -1568,36 +1657,71 @@ function getSelectedRowElements() {
 }
 
 /**
- * Copies the BibTeX of all selected rows when the row is one of several
- * selected, else of the row alone
+ * The focused row may have just been toggled off. Copy the checked rows.
  * @param {HTMLTableRowElement} row - The active row
  */
 function copySelectionOrRow(row) {
+  if (activeBatch) return;
   const selected = getSelectedRowElements();
-  if (selected.length > 1 && selected.includes(row)) {
-    copyRowsBibtex(selected);
+  if (selected.length > 1) {
+    exportRows(selected, "copy");
   } else {
-    copySelectedRowBibtex(row);
+    copySelectedRowBibtex(selected[0] || row);
   }
 }
 
+async function copyBatch(entries, signal) {
+  await writeToClipboard(joinBibtexEntries(entries));
+  signal.throwIfAborted();
+  const unit = entries.length === 1 ? "entry" : "entries";
+  updateStatus(`Copied ${entries.length} BibTeX ${unit} to the clipboard`, 3000);
+}
+
 /**
- * Copies the BibTeX entries of several rows as one block
- * @param {HTMLTableRowElement[]} rows - The rows
+ * Capture the current selection in display order before the first async step.
+ * Use the same background queue and user preferences as the single-row actions.
  */
-function copyRowsBibtex(rows) {
+async function exportRows(rows, format) {
   const urls = rows.map((r) => r.dataset.bibtexUrl).filter((url) => isValidURL(url));
-  if (urls.length === 0) {
+  if (activeBatch || !urls.length) {
     return;
   }
-  // dblp gets one request per second, so a long selection takes a while
-  updateStatus(`Copying ${urls.length} BibTeX entries...`, 0);
-  Promise.all(urls.map(fetchAndProcessBibtex))
-    .then((entries) =>
-      writeToClipboard(entries.map((entry) => entry.data.trim()).join("\n\n") + "\n")
-    )
-    .then(() => updateStatus(`Copied ${urls.length} BibTeX entries to the clipboard`, 3000))
-    .catch(handleBibtexError);
+  activeBatch = new AbortController();
+  const { signal } = activeBatch;
+  syncBatchActions();
+  try {
+    const entries = await prepareBibtexBatch(urls, fetchAndProcessBibtex, (i, total) => {
+      updateStatus(`Preparing BibTeX ${i} of ${total}...`, 0);
+    }, signal);
+    signal.throwIfAborted();
+    if (format === "copy") {
+      await copyBatch(entries, signal);
+    } else {
+      await downloadBatch(buildBibtexFiles(entries, format === "separate"), signal);
+    }
+  } catch (err) {
+    if (!signal.aborted) handleBibtexError(err);
+  } finally {
+    if (!signal.aborted) {
+      activeBatch = null;
+      syncBatchActions();
+    }
+  }
+}
+
+async function downloadBatch(files, signal) {
+  let started = 0;
+  for (const { data, filename } of files) {
+    const saved = await downloadBibtexFile(data, filename);
+    signal.throwIfAborted();
+    if (!saved) {
+      updateStatus(`Error: Started ${started} of ${files.length} downloads. Could not download ${filename}.`, 6000);
+      return;
+    }
+    started++;
+  }
+  const message = started === 1 ? `Downloaded ${files[0].filename}` : `Started ${started} BibTeX downloads`;
+  updateStatus(message, 3000);
 }
 
 /**
@@ -1760,6 +1884,7 @@ function copyRowDoi(row) {
     updateStatus("No DOI available", 2000);
     return;
   }
+  cancelBatch();
   writeToClipboard(doi)
     .then(() => updateStatus(`Copied DOI ${doi} to the clipboard`, 2500))
     .catch(handleBibtexError);
@@ -2150,6 +2275,7 @@ function writeToClipboard(text) {
  * @param {HTMLButtonElement|null} [button] - Copy button to animate
  */
 window.copyBibtexToClipboard = function (url, button) {
+  cancelBatch();
   startButtonFeedback(button);
   fetchAndProcessBibtex(url)
     .then(({ data, citationKey }) =>
@@ -2174,29 +2300,28 @@ function revokeBlobUrlLater(blobUrl) {
 }
 
 /**
- * Saves a blob via the downloads API (Chrome, Edge, Firefox). The download is
+ * Saves BibTeX via the downloads API (Chrome, Edge, Firefox). The download is
  * owned by the browser, so it survives the popup closing.
- * @param {string} blobUrl - Object URL of the blob to save
+ * @param {string} data - Processed BibTeX
  * @param {string} filename - Suggested filename
  * @returns {Promise<boolean>} Whether the browser accepted the download
  */
-function downloadViaApi(blobUrl, filename) {
-  return Promise.resolve(
-    browser.downloads.download({
+async function downloadBibtexFile(data, filename) {
+  const blob = new Blob([data], { type: "application/x-bibtex" });
+  const blobUrl = URL.createObjectURL(blob);
+  try {
+    await browser.downloads.download({
       url: blobUrl,
-      filename: filename,
+      filename,
       saveAs: false,
-    })
-  )
-    .then(
-      () => true,
-      (err) => {
-        console.error("Could not download BibTeX: ", err);
-        updateStatus("Error: Could not download BibTeX", 3000);
-        return false;
-      }
-    )
-    .finally(() => revokeBlobUrlLater(blobUrl));
+    });
+    return true;
+  } catch (err) {
+    console.error("Could not download BibTeX: ", err);
+    return false;
+  } finally {
+    revokeBlobUrlLater(blobUrl);
+  }
 }
 
 /**
@@ -2210,10 +2335,11 @@ window.downloadBibtex = function (url, button) {
   fetchAndProcessBibtex(url)
     .then(({ data, citationKey }) => {
       const filename = buildBibtexFilename(citationKey);
-      const blob = new Blob([data], { type: "application/x-bibtex" });
-      return downloadViaApi(URL.createObjectURL(blob), filename).then((saved) => {
+      return downloadBibtexFile(data, filename).then((saved) => {
         if (saved) {
           updateStatus(`Downloaded ${filename}`, 2500);
+        } else {
+          updateStatus("Error: Could not download BibTeX", 3000);
         }
         return saved;
       });
@@ -2243,7 +2369,7 @@ function buildKeyboardHint() {
   const downloadPart = downloadsSupported ? "D download · " : "";
   const zoteroPart = zoteroEnabled ? "Z Zotero · " : "";
   return (
-    "↑↓ select · Shift+↑↓ select more · C copy BibTeX · " +
+    "↑↓ select · Space toggle · Shift+↑↓ select more · C copy BibTeX · " +
     downloadPart +
     zoteroPart +
     "B dblp · O open DOI · I copy DOI · Right-click or Shift+F10: menu"
